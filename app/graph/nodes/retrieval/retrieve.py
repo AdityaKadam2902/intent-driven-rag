@@ -23,7 +23,10 @@ def retrieve(state: GraphState) -> dict:
     query = state.get("resolved_query") or state["user_message"]
 
     try:
-        results = hybrid_search(query, limit=RETRIEVE_TOP_N)
+        # Reuse the embedding cache_lookup already paid for (same query text).
+        results = hybrid_search(
+            query, limit=RETRIEVE_TOP_N, query_vector=state.get("_cache_query_embedding")
+        )
     except CircuitOpenError:
         return {"retrieved_chunks": [], "db_unavailable": True}
 

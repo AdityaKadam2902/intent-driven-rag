@@ -16,6 +16,7 @@ class GraphState(TypedDict, total=False):
     resolved_query: str
     retrieved_chunks: list
     db_unavailable: bool
+    stream_tokens: bool  # set by stream_answer(): synthesize emits tokens as they arrive
 
     # Cache fields - set by cache_lookup, consumed by cache_write
     cache_hit: bool

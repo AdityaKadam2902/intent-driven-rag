@@ -22,9 +22,9 @@
   <div class="alert alert-danger">{{ error }}</div>
 {% endif %}
 
-<div class="mb-4">
+<div class="mb-4" id="chat-log">
   {% if not turns %}
-    <p class="text-muted">No messages yet — ask a question below to get started.</p>
+    <p class="text-muted" id="empty-note">No messages yet — ask a question below to get started.</p>
   {% endif %}
 
   {% for turn in turns %}
@@ -74,18 +74,184 @@
   {% endfor %}
 </div>
 
-<form method="post" action="/chat/{{ assistant.id }}" class="d-flex gap-2">
+<form id="chat-form" method="post" action="/chat/{{ assistant.id }}" data-stream-url="/chat/{{ assistant.id }}/stream" class="d-flex gap-2">
   <input
+    id="chat-input"
     type="text"
     name="message"
     class="form-control"
     placeholder="Ask a question about Meldep SOPs..."
     required
     autofocus
+    autocomplete="off"
   >
-  <button type="submit" class="btn btn-primary">
+  <button id="chat-send" type="submit" class="btn btn-primary">
     <i class="bi bi-send"></i> Ask
   </button>
 </form>
+
+{# Live chat. Without JavaScript the form above still works as a normal
+   page-reload POST to /chat/<id> (chat_ask). #}
+<script>
+(function () {
+  var form = document.getElementById("chat-form");
+  if (!form || !window.fetch || !window.TextDecoder) { return; }   // fall back to the plain form post
+
+  var input = document.getElementById("chat-input");
+  var button = document.getElementById("chat-send");
+  var log = document.getElementById("chat-log");
+  var SEND_HTML = button.innerHTML;
+  var busy = false;
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text) { node.textContent = text; }
+    return node;
+  }
+  function scrollDown() { window.scrollTo(0, document.body.scrollHeight); }
+
+  function addUserBubble(text) {
+    var row = el("div", "d-flex justify-content-end mb-3");
+    var bubble = el("div", "bg-primary text-white rounded p-3", text);   // textContent: never HTML
+    bubble.style.maxWidth = "75%";
+    row.appendChild(bubble);
+    log.appendChild(row);
+  }
+
+  function addAssistantBubble() {
+    var row = el("div", "d-flex justify-content-start mb-3");
+    var bubble = el("div", "bg-white border rounded p-3 shadow-sm");
+    bubble.style.maxWidth = "75%";
+    var status = el("div", "text-muted small d-flex align-items-center gap-2");
+    status.appendChild(el("span", "spinner-border spinner-border-sm"));
+    var statusText = el("span", "", "Understanding your question...");
+    status.appendChild(statusText);
+    var body = el("div");
+    body.style.whiteSpace = "pre-wrap";          // plain text while it streams in
+    bubble.appendChild(status);
+    bubble.appendChild(body);
+    row.appendChild(bubble);
+    log.appendChild(row);
+    return { bubble: bubble, status: status, statusText: statusText, body: body };
+  }
+
+  function showError(parts, message) {
+    parts.status.remove();
+    parts.body.style.whiteSpace = "";
+    parts.body.appendChild(el("div", "text-danger", message));
+  }
+
+  function renderFinal(parts, ev) {
+    parts.status.remove();
+    parts.body.style.whiteSpace = "";
+    // answer_html was produced server-side by the same bleach allow-list
+    // filter used for the saved history, so it is safe to insert.
+    parts.body.innerHTML = ev.answer_html || "";
+
+    if (ev.confidence) {
+      var badges = el("div", "mt-2");
+      var tone = ev.confidence === "High" ? "bg-success"
+               : ev.confidence === "Medium" ? "bg-warning text-dark" : "bg-danger";
+      badges.appendChild(el("span", "badge " + tone, "Confidence: " + ev.confidence));
+      if (ev.intention) {
+        badges.appendChild(document.createTextNode(" "));
+        badges.appendChild(el("span", "badge bg-secondary", ev.intention));
+      }
+      parts.bubble.appendChild(badges);
+    }
+    if (ev.sources && ev.sources.length) {
+      var box = el("div", "mt-2 small text-muted");
+      box.appendChild(el("strong", "", "Sources:"));
+      var list = el("ul", "mb-0 ps-3");
+      ev.sources.forEach(function (s) {
+        var text = typeof s === "string" ? s : (s.document_title || "Untitled document");
+        if (s && s.heading_path) { text += " \u2014 " + s.heading_path; }
+        if (s && s.document_version) { text += " (v" + s.document_version + ")"; }
+        list.appendChild(el("li", "", text));
+      });
+      box.appendChild(list);
+      parts.bubble.appendChild(box);
+    }
+  }
+
+  async function ask(message) {
+    var parts = addAssistantBubble();
+    var streamed = "";
+    var finished = false;
+    try {
+      var response = await fetch(form.dataset.streamUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ message: message }),
+        credentials: "same-origin"
+      });
+      var type = response.headers.get("Content-Type") || "";
+      if (response.redirected) { window.location.reload(); return; }          // session expired -> login
+      if (type.indexOf("text/event-stream") === -1) {
+        var detail = "";
+        try { detail = (await response.json()).error; } catch (e) {}
+        showError(parts, detail || "Could not reach the assistant. Please try again.");
+        return;
+      }
+
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      while (true) {
+        var chunk = await reader.read();
+        if (chunk.done) { break; }
+        buffer += decoder.decode(chunk.value, { stream: true });
+        var frames = buffer.split("\n\n");
+        buffer = frames.pop();                                                // keep any partial frame
+        frames.forEach(function (frame) {
+          if (frame.indexOf("data: ") !== 0) { return; }
+          var ev = JSON.parse(frame.slice(6));
+          if (ev.type === "status") {
+            parts.statusText.textContent = ev.message;
+          } else if (ev.type === "token") {
+            streamed += ev.text;
+            parts.body.textContent = streamed;
+            scrollDown();
+          } else if (ev.type === "final") {
+            renderFinal(parts, ev); finished = true; scrollDown();
+          } else if (ev.type === "error") {
+            showError(parts, ev.message); finished = true;
+          }
+        });
+      }
+      if (!finished) { showError(parts, "The connection ended before the answer was complete. Please try again."); }
+    } catch (e) {
+      showError(parts, "Network problem \u2014 please try again.");
+    }
+  }
+
+  form.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    if (busy) { return; }                         // one question at a time
+    var message = input.value.trim();
+    if (!message) { return; }
+
+    busy = true;
+    input.readOnly = true;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Thinking...';
+    var note = document.getElementById("empty-note");
+    if (note) { note.remove(); }
+    addUserBubble(message);
+    input.value = "";
+    scrollDown();
+    try {
+      await ask(message);
+    } finally {
+      busy = false;
+      input.readOnly = false;
+      button.disabled = false;
+      button.innerHTML = SEND_HTML;
+      input.focus();
+    }
+  });
+})();
+</script>
 
 {% endblock %}

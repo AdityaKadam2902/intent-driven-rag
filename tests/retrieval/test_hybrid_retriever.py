@@ -208,3 +208,16 @@ def test_hybrid_search_returns_entity_tags_for_downstream_use(mock_embed_query):
         assert "approval" in match.fine_grained_topics
     finally:
         _cleanup()
+
+
+@patch("app.retrieval.retrievers.hybrid_retriever.embed_query")
+def test_precomputed_query_vector_skips_the_embedding_call(mock_embed_query):
+    _cleanup()
+    try:
+        _insert_fixture()
+        results = hybrid_search("approval process", limit=10, _filter_document_title=TEST_TITLE,
+                                query_vector=[0.1] * 768)
+        mock_embed_query.assert_not_called()
+        assert len(results) == 3 and results[0].heading_path == "Approval"
+    finally:
+        _cleanup()

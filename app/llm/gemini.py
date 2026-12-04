@@ -12,6 +12,7 @@ hardcoded directly in this file; now it's tunable via
 ENGINE_GEMINI_BREAKER_FAILURE_THRESHOLD / ENGINE_GEMINI_BREAKER_RECOVERY_TIMEOUT_SECONDS
 env vars without touching code, with the same defaults as before.
 """
+import itertools
 import os
 
 from dotenv import load_dotenv
@@ -66,6 +67,27 @@ def generate_content_safe(**kwargs):
     instead of calling client.models.generate_content() directly."""
     client = get_client()
     return _get_breaker().call(client.models.generate_content, **kwargs)
+
+
+def generate_content_stream_safe(**kwargs):
+    """Streaming counterpart of generate_content_safe: returns an
+    iterator of response chunks (each has .text).
+
+    The breaker protects the part that actually fails in practice -
+    opening the stream (auth, rate limit, network). The first chunk is
+    fetched inside the breaker so those failures count against it and
+    can open it. Errors AFTER the first chunk surface while iterating;
+    callers must handle them (see synthesize.py)."""
+    client = get_client()
+
+    def _open():
+        iterator = iter(client.models.generate_content_stream(**kwargs))
+        first = next(iterator, None)
+        if first is None:
+            return iter(())
+        return itertools.chain([first], iterator)
+
+    return _get_breaker().call(_open)
 
 
 def get_breaker_state() -> str:

@@ -12,9 +12,13 @@ The user still gets something useful: real source links, just not an
 AI-composed paragraph. Confidence is explicitly "Low" in this case,
 since no synthesis/verification happened.
 """
+import logging
+
 from app.graph.state import GraphState
-from app.llm.gemini import DEFAULT_MODEL, generate_content_safe
+from app.llm.gemini import DEFAULT_MODEL, generate_content_safe, generate_content_stream_safe
 from app.reliability.circuit_breaker import CircuitOpenError
+
+logger = logging.getLogger(__name__)
 
 HIGH_CONFIDENCE_THRESHOLD = 0.6
 MEDIUM_CONFIDENCE_THRESHOLD = 0.4
@@ -68,6 +72,67 @@ def _dedupe_sources(chunks) -> list[dict]:
     return sources
 
 
+def _degraded_answer(sources) -> dict:
+    """Gemini unavailable: hand back the retrieved sources directly,
+    honestly labelled, instead of an error. Never cached (Low)."""
+    source_list = "\n".join(f"- {s['document_title']} ({s['heading_path']})" for s in sources)
+    return {
+        "answer": "I'm having trouble generating a written answer "
+        "right now, but here are the SOP sections most relevant to "
+        "your question - you can check them directly:\n" + source_list,
+        "confidence": "Low",
+        "sources": sources,
+    }
+
+
+def _stream_writer():
+    """LangGraph's custom-stream writer; a harmless no-op when the
+    graph isn't being streamed (or when called outside a graph run)."""
+    try:
+        from langgraph.config import get_stream_writer
+
+        return get_stream_writer()
+    except Exception:
+        return lambda _event: None
+
+
+def _synthesize_streaming(prompt, chunks, sources) -> dict:
+    """Same result as the non-streaming path, but pushes each piece of
+    text to the client the moment Gemini produces it."""
+    write = _stream_writer()
+    try:
+        stream = generate_content_stream_safe(model=DEFAULT_MODEL, contents=prompt)
+    except Exception:
+        # CircuitOpenError, or a raw API failure before the breaker
+        # trips (rate limit, auth, network). Log it - a config error
+        # (e.g. missing key) must not hide behind the friendly message.
+        logger.warning("Gemini streaming could not start; using degraded answer", exc_info=True)
+        return _degraded_answer(sources)
+
+    parts = []
+    try:
+        for piece in stream:
+            text = getattr(piece, "text", None) or ""
+            if text:
+                parts.append(text)
+                write({"type": "token", "text": text})
+    except Exception:
+        logger.warning("Gemini stream failed mid-answer", exc_info=True)
+        partial = "".join(parts)
+        if not partial:
+            return _degraded_answer(sources)
+        return {
+            "answer": partial + "\n\n(The response was cut off - please ask again.)",
+            "confidence": "Low",   # Low = never cached
+            "sources": sources,
+        }
+
+    answer = "".join(parts)
+    if not answer:
+        return _degraded_answer(sources)
+    return {"answer": answer, "confidence": _compute_confidence(chunks), "sources": sources}
+
+
 def synthesize(state: GraphState) -> dict:
     chunks = state.get("retrieved_chunks", [])
 
@@ -99,32 +164,18 @@ def synthesize(state: GraphState) -> dict:
     query = state.get("resolved_query") or state["user_message"]
     excerpts = _format_excerpts(chunks)
     sources = _dedupe_sources(chunks)
+    prompt = SYNTHESIS_PROMPT.format(question=query, excerpts=excerpts)
+
+    if state.get("stream_tokens"):
+        return _synthesize_streaming(prompt, chunks, sources)
 
     try:
-        response = generate_content_safe(
-            model=DEFAULT_MODEL,
-            contents=SYNTHESIS_PROMPT.format(question=query, excerpts=excerpts),
-        )
+        response = generate_content_safe(model=DEFAULT_MODEL, contents=prompt)
     except CircuitOpenError:
-        # Gemini is down. Graceful degradation: give the user the raw
-        # sources directly rather than a raw error - they can click
-        # through and read the SOP themselves. This is deliberately
-        # honest about what happened, not a fake-confident answer.
-        source_list = "\n".join(
-            f"- {s['document_title']} ({s['heading_path']})" for s in sources
-        )
-        return {
-            "answer": "I'm having trouble generating a written answer "
-            "right now, but here are the SOP sections most relevant to "
-            "your question - you can check them directly:\n" + source_list,
-            "confidence": "Low",
-            "sources": sources,
-        }
-
-    confidence = _compute_confidence(chunks)
+        return _degraded_answer(sources)
 
     return {
         "answer": response.text,
-        "confidence": confidence,
+        "confidence": _compute_confidence(chunks),
         "sources": sources,
     }

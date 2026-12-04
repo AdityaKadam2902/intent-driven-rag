@@ -90,14 +90,19 @@ def hybrid_search(
     vector_weight: float = 0.7,
     text_weight: float = 0.3,
     _filter_document_title: str | None = None,
+    query_vector: list[float] | None = None,
 ) -> list[RetrievedChunk]:
     """Embeds the query, then runs the combined SQL query through the
     shared Postgres circuit breaker. Raises CircuitOpenError if the
     breaker is open - see module docstring.
 
+    query_vector: pass an embedding that was already computed for this
+    exact query (cache_lookup does) to skip a second embedding call.
+
     Returns the top `limit` chunks, highest combined_score first.
     """
-    query_vector = embed_query(query_text)
+    if query_vector is None:
+        query_vector = embed_query(query_text)
 
     rows = with_db_breaker(
         _run_query, query_vector, query_text, vector_weight, text_weight,

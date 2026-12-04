@@ -60,3 +60,18 @@ def test_requests_top_20(mock_search):
 
     _, kwargs = mock_search.call_args
     assert kwargs["limit"] == 20
+
+
+@patch("app.graph.nodes.retrieval.retrieve.hybrid_search")
+def test_reuses_the_embedding_computed_by_cache_lookup(mock_search):
+    """Saves a second embedding call for the exact same query text."""
+    mock_search.return_value = []
+    retrieve({"user_message": "q", "_cache_query_embedding": [0.5, 0.5]})
+    assert mock_search.call_args.kwargs["query_vector"] == [0.5, 0.5]
+
+
+@patch("app.graph.nodes.retrieval.retrieve.hybrid_search")
+def test_without_a_stashed_embedding_hybrid_search_embeds_for_itself(mock_search):
+    mock_search.return_value = []
+    retrieve({"user_message": "q"})
+    assert mock_search.call_args.kwargs["query_vector"] is None

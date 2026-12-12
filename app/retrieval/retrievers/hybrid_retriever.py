@@ -16,6 +16,7 @@ be wrong).
 """
 from dataclasses import dataclass
 
+from app.config.engine_config import get_engine_config
 from app.database.postgres import get_connection, with_db_breaker
 from app.ingestion.embeddings.embedder import embed_query
 
@@ -87,8 +88,8 @@ def _run_query(query_vector, query_text, vector_weight, text_weight, limit, filt
 def hybrid_search(
     query_text: str,
     limit: int = 20,
-    vector_weight: float = 0.7,
-    text_weight: float = 0.3,
+    vector_weight: float | None = None,
+    text_weight: float | None = None,
     _filter_document_title: str | None = None,
     query_vector: list[float] | None = None,
 ) -> list[RetrievedChunk]:
@@ -101,6 +102,9 @@ def hybrid_search(
 
     Returns the top `limit` chunks, highest combined_score first.
     """
+    config = get_engine_config()
+    vector_weight = config.vector_weight if vector_weight is None else vector_weight
+    text_weight = config.text_weight if text_weight is None else text_weight
     if query_vector is None:
         query_vector = embed_query(query_text)
 

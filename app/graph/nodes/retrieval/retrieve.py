@@ -10,11 +10,11 @@ topic, which would be actively misleading during a real DB outage. The
 db_unavailable flag lets synthesize give an honest, distinct message
 for this specific case.
 """
+from app.config.engine_config import get_engine_config
 from app.graph.state import GraphState
 from app.reliability.circuit_breaker import CircuitOpenError
 from app.retrieval.retrievers.hybrid_retriever import hybrid_search
 
-RETRIEVE_TOP_N = 20
 
 
 def retrieve(state: GraphState) -> dict:
@@ -25,7 +25,7 @@ def retrieve(state: GraphState) -> dict:
     try:
         # Reuse the embedding cache_lookup already paid for (same query text).
         results = hybrid_search(
-            query, limit=RETRIEVE_TOP_N, query_vector=state.get("_cache_query_embedding")
+            query, limit=get_engine_config().retrieve_top_n, query_vector=state.get("_cache_query_embedding")
         )
     except CircuitOpenError:
         return {"retrieved_chunks": [], "db_unavailable": True}

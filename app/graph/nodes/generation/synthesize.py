@@ -14,14 +14,13 @@ since no synthesis/verification happened.
 """
 import logging
 
+from app.config.engine_config import get_engine_config
 from app.graph.state import GraphState
 from app.llm.gemini import DEFAULT_MODEL, generate_content_safe, generate_content_stream_safe
 from app.reliability.circuit_breaker import CircuitOpenError
 
 logger = logging.getLogger(__name__)
 
-HIGH_CONFIDENCE_THRESHOLD = 0.6
-MEDIUM_CONFIDENCE_THRESHOLD = 0.4
 
 SYNTHESIS_PROMPT = """Answer the user's question using ONLY the information in the excerpts below. Do not use any outside knowledge. If the excerpts don't actually answer the question, say so plainly rather than guessing.
 
@@ -48,10 +47,11 @@ def _format_excerpts(chunks) -> str:
 def _compute_confidence(chunks) -> str:
     if not chunks:
         return "Low"
+    config = get_engine_config()
     top_score = chunks[0].combined_score
-    if top_score >= HIGH_CONFIDENCE_THRESHOLD:
+    if top_score >= config.high_confidence_threshold:
         return "High"
-    if top_score >= MEDIUM_CONFIDENCE_THRESHOLD:
+    if top_score >= config.medium_confidence_threshold:
         return "Medium"
     return "Low"
 

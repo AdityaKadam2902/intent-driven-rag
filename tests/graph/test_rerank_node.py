@@ -3,7 +3,8 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from app.graph.nodes.retrieval.rerank import RERANK_TOP_N, rerank
+from app.config.engine_config import get_engine_config
+from app.graph.nodes.retrieval.rerank import rerank
 from app.retrieval.retrievers.hybrid_retriever import RetrievedChunk
 
 
@@ -21,8 +22,8 @@ def test_narrows_20_to_5():
 
     result = rerank({"retrieved_chunks": chunks})
 
-    assert len(result["retrieved_chunks"]) == RERANK_TOP_N
-    assert RERANK_TOP_N == 5
+    assert len(result["retrieved_chunks"]) == get_engine_config().rerank_top_n
+    assert get_engine_config().rerank_top_n == 5
 
 
 def test_preserves_order():

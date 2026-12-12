@@ -23,6 +23,8 @@ easy-to-miss mistake, called out explicitly in the architecture docs.
 """
 import time
 
+from app.config.engine_config import get_engine_config
+
 from google.genai import types
 
 from app.llm.gemini import get_client
@@ -79,6 +81,6 @@ def embed_chunks(chunks) -> dict[int, list[float]]:
     results = {}
     for i, chunk in enumerate(chunks):
         if i > 0:
-            time.sleep(4.5)
+            time.sleep(get_engine_config().ingestion_call_pacing_seconds)  # default 4.5s = ~13 req/min, under the 15/min free-tier cap
         results[chunk.chunk_index] = embed_document_chunk(chunk.content)
     return results

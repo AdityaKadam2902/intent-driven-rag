@@ -25,6 +25,8 @@ Fix, in two parts:
 """
 import time
 
+from app.config.engine_config import get_engine_config
+
 from pydantic import BaseModel, Field
 from google.genai import types
 
@@ -180,7 +182,7 @@ def tag_entities_for_chunks(
     results = {}
     for i, chunk in enumerate(chunks):
         if i > 0:
-            time.sleep(4.5)  # ~13 requests/minute, safely under the 15/min free-tier cap
+            time.sleep(get_engine_config().ingestion_call_pacing_seconds)  # default 4.5s = ~13 req/min, under the 15/min free-tier cap
         tags = tag_entities(
             chunk.content,
             doc_title=doc_title,

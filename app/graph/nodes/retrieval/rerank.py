@@ -15,12 +15,12 @@ named, separate step specifically so that upgrade can slot in later
 without changing the graph structure around it - only this function's
 internals would change.
 """
+from app.config.engine_config import get_engine_config
 from app.graph.state import GraphState
 
-RERANK_TOP_N = 5
 
 
 def rerank(state: GraphState) -> dict:
     chunks = state.get("retrieved_chunks", [])
-    top_chunks = chunks[:RERANK_TOP_N]
+    top_chunks = chunks[:get_engine_config().rerank_top_n]
     return {"retrieved_chunks": top_chunks}

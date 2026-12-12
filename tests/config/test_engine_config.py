@@ -97,3 +97,80 @@ def test_gemini_and_postgres_breakers_can_have_different_thresholds_via_config()
 
     assert gemini_breaker.failure_threshold == 7
     assert postgres_breaker.failure_threshold == 9
+
+
+# ---------------------------------------------------------------------
+# Every setting must actually drive behaviour (not just exist).
+# ---------------------------------------------------------------------
+import pytest
+from unittest.mock import MagicMock, patch
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """Set ENGINE_* variables for one test and rebuild the cached config
+    before AND after, so tests can't leak settings into each other."""
+    def _set(**values):
+        for key, value in values.items():
+            monkeypatch.setenv(f"ENGINE_{key.upper()}", str(value))
+        get_engine_config.cache_clear()
+    yield _set
+    get_engine_config.cache_clear()
+
+
+def _chunk(score):
+    from app.retrieval.retrievers.hybrid_retriever import RetrievedChunk
+    return RetrievedChunk("1", "1", "Doc", "1.0", "H", "c", None, None, [], [], [], score, score, score)
+
+
+def test_rerank_top_n_changes_how_many_chunks_survive(env):
+    from app.graph.nodes.retrieval.rerank import rerank
+    env(rerank_top_n=2)
+    assert len(rerank({"retrieved_chunks": [_chunk(0.5)] * 10})["retrieved_chunks"]) == 2
+
+
+def test_retrieve_top_n_changes_the_search_limit(env):
+    from app.graph.nodes.retrieval.retrieve import retrieve
+    env(retrieve_top_n=7)
+    with patch("app.graph.nodes.retrieval.retrieve.hybrid_search", return_value=[]) as search:
+        retrieve({"user_message": "q"})
+    assert search.call_args.kwargs["limit"] == 7
+
+
+def test_confidence_thresholds_change_the_label(env):
+    from app.graph.nodes.generation.synthesize import _compute_confidence
+    chunks = [_chunk(0.7)]
+    assert _compute_confidence(chunks) == "High"          # default high threshold is 0.6
+    env(high_confidence_threshold=0.9, medium_confidence_threshold=0.8)
+    assert _compute_confidence(chunks) == "Low"           # 0.7 is now below both
+
+
+def test_hybrid_weights_come_from_config_unless_overridden(env):
+    from app.retrieval.retrievers import hybrid_retriever as hr
+    env(vector_weight=0.5, text_weight=0.5)
+    with patch.object(hr, "with_db_breaker", return_value=[]) as run, patch.object(hr, "embed_query", return_value=[0.1]):
+        hr.hybrid_search("q")
+        assert run.call_args.args[3:5] == (0.5, 0.5)          # weights handed to the SQL query
+        hr.hybrid_search("q", vector_weight=0.9, text_weight=0.1)
+        assert run.call_args.args[3:5] == (0.9, 0.1)          # explicit arguments still win
+
+
+def test_ingestion_pacing_comes_from_config(env):
+    from app.ingestion.embeddings import embedder
+    from app.ingestion.processors.chunker import Chunk
+    env(ingestion_call_pacing_seconds=1.5)
+    resp = MagicMock(); resp.embeddings = [MagicMock(values=[0.1])]
+    client = MagicMock(); client.models.embed_content.return_value = resp
+    chunks = [Chunk(heading_path="A", content="a", chunk_index=0), Chunk(heading_path="B", content="b", chunk_index=1)]
+    with patch.object(embedder, "get_client", return_value=client), patch.object(embedder.time, "sleep") as sleep:
+        embedder.embed_chunks(chunks)
+    sleep.assert_called_once_with(1.5)
+
+
+def test_redis_breaker_thresholds_come_from_config(env):
+    import app.cache.redis_client as rc
+    env(redis_breaker_failure_threshold=9, redis_breaker_recovery_timeout_seconds=4.0)
+    rc.reset_redis_breaker()
+    breaker = rc._get_breaker()
+    assert (breaker.failure_threshold, breaker.recovery_timeout_seconds) == (9, 4.0)
+    rc.reset_redis_breaker()

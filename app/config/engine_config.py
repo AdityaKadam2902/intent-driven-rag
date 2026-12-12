@@ -22,6 +22,12 @@ class EngineConfig(BaseSettings):
 
     ingestion_call_pacing_seconds: float = 4.5
 
+    # Redis breaker - deliberately quicker to trip and recover than the
+    # others: the cache is only an optimization, so a failing Redis
+    # should be abandoned fast and the normal pipeline used instead.
+    redis_breaker_failure_threshold: int = 3
+    redis_breaker_recovery_timeout_seconds: float = 15.0
+
     # --- Caching ---
     # Redis connection - non-secret, safe to default to localhost for
     # local dev; override via ENGINE_REDIS_HOST etc for other envs.

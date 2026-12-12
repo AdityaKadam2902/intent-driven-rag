@@ -30,7 +30,11 @@ def _get_breaker() -> CircuitBreaker:
         # an optimization. We want to stop wasting time on a failing
         # Redis quickly and get back to normal (cache-skipped)
         # operation, not linger trying.
-        _redis_breaker = CircuitBreaker(failure_threshold=3, recovery_timeout_seconds=15.0)
+        config = get_engine_config()
+        _redis_breaker = CircuitBreaker(
+            failure_threshold=config.redis_breaker_failure_threshold,
+            recovery_timeout_seconds=config.redis_breaker_recovery_timeout_seconds,
+        )
     return _redis_breaker
 
 

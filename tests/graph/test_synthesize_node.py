@@ -4,11 +4,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from app.graph.nodes.generation.synthesize import (
-    HIGH_CONFIDENCE_THRESHOLD,
-    MEDIUM_CONFIDENCE_THRESHOLD,
-    synthesize,
-)
+from app.config.engine_config import get_engine_config
+from app.graph.nodes.generation.synthesize import synthesize
 from app.retrieval.retrievers.hybrid_retriever import RetrievedChunk
 
 
@@ -41,7 +38,7 @@ def test_no_chunks_returns_low_confidence_no_llm_call():
 def test_high_confidence_when_top_score_above_threshold(mock_generate):
     mock_generate.return_value = _fake_llm_response("Vikas Sir and Team Lead approve WFH.")
 
-    chunks = [_fake_chunk(HIGH_CONFIDENCE_THRESHOLD + 0.01)]
+    chunks = [_fake_chunk(get_engine_config().high_confidence_threshold + 0.01)]
     result = synthesize({"user_message": "who approves WFH", "retrieved_chunks": chunks})
 
     assert result["confidence"] == "High"
@@ -51,7 +48,7 @@ def test_high_confidence_when_top_score_above_threshold(mock_generate):
 def test_medium_confidence_in_middle_range(mock_generate):
     mock_generate.return_value = _fake_llm_response("answer")
 
-    chunks = [_fake_chunk((HIGH_CONFIDENCE_THRESHOLD + MEDIUM_CONFIDENCE_THRESHOLD) / 2)]
+    chunks = [_fake_chunk((get_engine_config().high_confidence_threshold + get_engine_config().medium_confidence_threshold) / 2)]
     result = synthesize({"user_message": "test", "retrieved_chunks": chunks})
 
     assert result["confidence"] == "Medium"
@@ -61,7 +58,7 @@ def test_medium_confidence_in_middle_range(mock_generate):
 def test_low_confidence_below_threshold(mock_generate):
     mock_generate.return_value = _fake_llm_response("answer")
 
-    chunks = [_fake_chunk(MEDIUM_CONFIDENCE_THRESHOLD - 0.05)]
+    chunks = [_fake_chunk(get_engine_config().medium_confidence_threshold - 0.05)]
     result = synthesize({"user_message": "test", "retrieved_chunks": chunks})
 
     assert result["confidence"] == "Low"

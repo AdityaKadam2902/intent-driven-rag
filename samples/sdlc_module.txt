@@ -15,17 +15,17 @@ It ensures:
 - Compliance readiness
 
 Which tools are used across SDLC phases?
-SDLC Phase: Requirement Analysis -- Tools Used: Meld-EP, OneDrive, Email
+SDLC Phase: Requirement Analysis -- Tools Used: Jira, OneDrive, Email
 SDLC Phase: Development -- Tools Used: VS Code, Visual Studio, GitHub, TFS, OneDrive
-SDLC Phase: Testing (QA) -- Tools Used: Meld-EP, Excel
+SDLC Phase: Testing (QA) -- Tools Used: Jira, Excel
 SDLC Phase: Deployment -- Tools Used: GitHub, VS Code, SQL
-SDLC Phase: Maintenance and Support -- Tools Used: Meld-EP, GCP, Teams, OneDrive
+SDLC Phase: Maintenance and Support -- Tools Used: Jira, GCP, Teams, OneDrive
 SDLC Phase: Architecture and Design -- Tools Used: Figma, Canva, Gamma, OneDrive
-SDLC Phase: Information Security -- Tools Used: Meld-EP, Teams, OneDrive
+SDLC Phase: Information Security -- Tools Used: Jira, Teams, OneDrive
 
 How are the requirements collected?
 Requirements are gathered through:
-- Meld-EP Project Folder
+- Jira Project Folder
 - Client discussions
 - Emails
 - Team meetings
@@ -55,25 +55,25 @@ Change Requests are managed via:
 
 How is requirement traceability maintained?
 Traceability is maintained using:
-- Meld-EP tracking
+- Jira tracking
 - Meeting discussions
 - Documentation updates
 
 Who prepares the Test Plan?
-QA team prepares the Test Strategy and Test Plan in Meld-EP.
+QA team prepares the Test Strategy and Test Plan in Jira.
 
 Where are test cases created?
 Test cases are created and managed in:
-- Meld-EP
+- Jira
 
 How is test execution performed?
 Manual testing is done using:
-- Meld-EP
+- Jira
 - Excel (when required)
 
 How are defects tracked?
 All defects are logged in:
-- Meld-EP Issue Tracking
+- Jira Issue Tracking
 
 What testing types are performed?
 - Functional Testing
@@ -90,7 +90,7 @@ How are incidents reported?
 Through:
 - Email
 - Team meetings
-- Meld-EP tracking
+- Jira tracking
 
 How is root cause analysis done?
 RCA is conducted during team discussions after issue investigation.

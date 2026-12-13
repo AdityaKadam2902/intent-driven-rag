@@ -1,0 +1,6 @@
+# Development-only tooling (lint/type checks). Not required at runtime.
+-r requirements.txt
+-r web/requirements.txt
+
+ruff==0.14.6
+mypy==1.19.0

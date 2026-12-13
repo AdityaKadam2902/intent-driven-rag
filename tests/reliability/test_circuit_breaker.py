@@ -143,3 +143,39 @@ def test_call_passes_through_args_and_kwargs():
     cb = CircuitBreaker()
     result = cb.call(lambda a, b, c=None: (a, b, c), 1, 2, c=3)
     assert result == (1, 2, 3)
+
+
+def test_half_open_allows_only_one_concurrent_probe():
+    import threading
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout_seconds=0.05)
+    with pytest.raises(RuntimeError):
+        cb.call(lambda: (_ for _ in ()).throw(RuntimeError("fail")))
+    time.sleep(0.1)
+    assert cb.state == BreakerState.HALF_OPEN
+
+    started = threading.Event()
+    release = threading.Event()
+    results = []
+    errors = []
+
+    def probe():
+        try:
+            res = cb.call(lambda: (started.set(), release.wait(2.0), "ok")[-1])
+            results.append(res)
+        except Exception as e:
+            errors.append(e)
+
+    t1 = threading.Thread(target=probe)
+    t1.start()
+    started.wait(1.0)
+
+    # While probe t1 is in flight, a second call must fail fast with CircuitOpenError
+    with pytest.raises(CircuitOpenError):
+        cb.call(lambda: "should-not-run")
+
+    release.set()
+    t1.join(timeout=2.0)
+
+    assert results == ["ok"]
+    assert errors == []
+    assert cb.state == BreakerState.CLOSED

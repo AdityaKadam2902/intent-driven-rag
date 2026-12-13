@@ -132,7 +132,8 @@ def test_rerank_top_n_changes_how_many_chunks_survive(env):
 def test_retrieve_top_n_changes_the_search_limit(env):
     from app.graph.nodes.retrieval.retrieve import retrieve
     env(retrieve_top_n=7)
-    with patch("app.graph.nodes.retrieval.retrieve.hybrid_search", return_value=[]) as search:
+    with patch("app.graph.nodes.retrieval.retrieve.hybrid_search", return_value=[]) as search, \
+         patch("app.graph.nodes.retrieval.retrieve.search_facts", return_value=[]):
         retrieve({"user_message": "q"})
     assert search.call_args.kwargs["limit"] == 7
 
@@ -158,9 +159,11 @@ def test_hybrid_weights_come_from_config_unless_overridden(env):
 def test_ingestion_pacing_comes_from_config(env):
     from app.ingestion.embeddings import embedder
     from app.ingestion.processors.chunker import Chunk
-    env(ingestion_call_pacing_seconds=1.5)
-    resp = MagicMock(); resp.embeddings = [MagicMock(values=[0.1])]
-    client = MagicMock(); client.models.embed_content.return_value = resp
+    env(ingestion_call_pacing_seconds=1.5, embedding_batch_size=1)
+    resp = MagicMock()
+    resp.embeddings = [MagicMock(values=[0.1])]
+    client = MagicMock()
+    client.models.embed_content.return_value = resp
     chunks = [Chunk(heading_path="A", content="a", chunk_index=0), Chunk(heading_path="B", content="b", chunk_index=1)]
     with patch.object(embedder, "get_client", return_value=client), patch.object(embedder.time, "sleep") as sleep:
         embedder.embed_chunks(chunks)
@@ -174,3 +177,11 @@ def test_redis_breaker_thresholds_come_from_config(env):
     breaker = rc._get_breaker()
     assert (breaker.failure_threshold, breaker.recovery_timeout_seconds) == (9, 4.0)
     rc.reset_redis_breaker()
+
+
+def test_invalid_weights_rejected_automatically():
+    from pydantic import ValidationError
+    from app.config.engine_config import EngineConfig
+
+    with pytest.raises(ValidationError):
+        EngineConfig(vector_weight=0.8, text_weight=0.8, _env_file=None)

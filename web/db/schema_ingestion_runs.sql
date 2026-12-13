@@ -1,4 +1,4 @@
--- Run against meldep_sop_dev. Owned by the web layer, tracks background
+-- Run against intent_rag. Owned by the web layer, tracks background
 -- ingestion jobs triggered from the documents page.
 CREATE TABLE IF NOT EXISTS ingestion_runs (
     id SERIAL PRIMARY KEY,

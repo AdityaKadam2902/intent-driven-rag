@@ -14,7 +14,7 @@ The purpose of STLC is to ensure that software is tested systematically, defects
 
 Entry Criteria
 Before testing begins, ensure:
-- Requirement is documented and available in Meld-EP / Task.
+- Requirement is documented and available in Jira / Task.
 - Requirement understanding is completed.
 - Necessary access is provided.
 - Test environment is available.
@@ -77,7 +77,7 @@ Testing activities may include:
 - Retesting
 
 Defect Management
-- All defects shall be logged in Meld-EP.
+- All defects shall be logged in Jira.
 - Defects should contain proper reproduction steps, screenshots, and severity.
 - Defect status shall be tracked until closure.
 

@@ -163,7 +163,7 @@
       "question": "where are defects logged",
       "expected_intention": "informational",
       "must_contain_all": [
-        "Meld-EP"
+        "Jira"
       ],
       "targets": "Both the Testing Process and the SDLC Module state this. Consistent cross-document agreement should produce one clean answer, not a conflict warning."
     },

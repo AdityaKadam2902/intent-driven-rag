@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install lint tooling
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff lint
+        run: ruff check app web evaluation tests
+
+  unit-and-web-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r web/requirements.txt
+          pip install -e .
+
+      - name: Run unit and web tests
+        run: |
+          python -m pytest tests/ web/tests/ \
+            --ignore=tests/database/test_document_repository.py \
+            --ignore=tests/database/test_document_versions.py \
+            --ignore=tests/retrieval \
+            --ignore=tests/ingestion/test_pipeline.py \
+            -v
+
+  integration-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: intent_rag
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d intent_rag"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: intent_rag
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: testpassword
+      DATABASE_URL: postgresql://postgres:testpassword@localhost:5432/intent_rag
+      APP_USERNAME: ci_admin
+      APP_PASSWORD: ci_password
+      SECRET_KEY: ci-secret-key
+      ENGINE_REDIS_HOST: localhost
+      ENGINE_REDIS_PORT: 6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r web/requirements.txt
+          pip install -e .
+
+      - name: Apply database schemas
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          PGPASSWORD=testpassword psql -h localhost -U postgres -d intent_rag -f app/database/schema.sql
+          PGPASSWORD=testpassword psql -h localhost -U postgres -d intent_rag -f web/db/schema_chat_turns.sql
+          PGPASSWORD=testpassword psql -h localhost -U postgres -d intent_rag -f web/db/schema_ingestion_runs.sql
+          PGPASSWORD=testpassword psql -h localhost -U postgres -d intent_rag -f web/db/schema_users_and_audit.sql
+
+      - name: Run Postgres integration tests
+        run: |
+          python -m pytest \
+            tests/database/test_document_repository.py \
+            tests/database/test_document_versions.py \
+            tests/retrieval/ \
+            tests/ingestion/test_pipeline.py \
+            -v

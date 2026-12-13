@@ -125,12 +125,14 @@ def test_csrf_enforced_when_enabled(monkeypatch):
     assert r_bad.status_code == 403
 
     # Valid token rendered in HTML form -> 303
-    page = c.get("/chat/sop_assistant").text
+    with patch("web.app.chat.routes.get_display_turns", return_value=[]):
+        page = c.get("/chat/sop_assistant").text
     marker = 'name="csrf_token" value="'
     idx = page.index(marker) + len(marker)
     token = page[idx : page.index('"', idx)]
 
-    with patch("web.app.chat.routes.clear_history"):
+    with patch("web.app.chat.routes.clear_history"), \
+         patch("web.app.chat.routes.get_display_turns", return_value=[]):
         r_ok = c.post(
             "/chat/sop_assistant/clear",
             data={"csrf_token": token},

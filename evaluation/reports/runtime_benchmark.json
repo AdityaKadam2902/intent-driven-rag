@@ -1,0 +1,52 @@
+{
+  "generated_at": "2026-12-13T11:25:40+00:00",
+  "environment": {
+    "python": "3.12.6",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "guardrail": {
+    "status": "ok",
+    "positives": 5,
+    "blocked": 5,
+    "recall": 1.0,
+    "negatives": 68,
+    "false_positives": 0,
+    "iterations": 200,
+    "count": 14600,
+    "mean_ms": 0.02,
+    "p50_ms": 0.014,
+    "p95_ms": 0.036
+  },
+  "layer0": {
+    "status": "ok",
+    "hit": {
+      "count": 300,
+      "mean_ms": 0.996,
+      "p50_ms": 1.0,
+      "p95_ms": 1.695
+    },
+    "miss": {
+      "count": 300,
+      "mean_ms": 0.781,
+      "p50_ms": 0.724,
+      "p95_ms": 1.366
+    },
+    "db_versions": {
+      "status": "ok",
+      "count": 30,
+      "mean_ms": 0.466,
+      "p50_ms": 0.315,
+      "p95_ms": 1.141
+    }
+  },
+  "layer1": {
+    "status": "ok",
+    "entries": 500,
+    "dim": 768,
+    "iterations": 20,
+    "count": 20,
+    "mean_ms": 186.78,
+    "p50_ms": 179.459,
+    "p95_ms": 245.39
+  }
+}

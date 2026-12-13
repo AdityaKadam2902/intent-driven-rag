@@ -19,7 +19,7 @@ from app.ingestion.pipeline import ingest_directory
 SAMPLES_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "samples"))
 
 if __name__ == "__main__":
-    print(f"Ingesting all .txt files from: {SAMPLES_DIR}\n")
+    print(f"Ingesting all supported policy files from: {SAMPLES_DIR}\n")
     summary = ingest_directory(SAMPLES_DIR)
 
     print(f"\n{'=' * 50}")

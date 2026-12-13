@@ -1,44 +1,37 @@
 """
-The real ingestion pipeline - processes every SOP file in a directory
-through the full chain: load -> chunk -> tag entities -> embed -> store.
-
-This is the generic orchestrator that test_fact_extraction_live.py and
-similar scripts were explicitly NOT meant to be (see earlier discussion
-in project history - those are one-off manual verification scripts for
-individual pieces; this is the real thing that will process however
-many SOP files actually exist, not a hardcoded list).
-
-Deliberately SKIPS fact extraction - see
-docs/decisions/001-pause-fact-extraction.md. Nothing here calls
-extract_facts_for_chunks(). Resuming fact extraction later means adding
-one step here, not rebuilding anything.
-
-Version-aware: uses get_document_version() to skip re-processing a
-document whose version hasn't changed, since chunking + entity tagging
-+ embedding is real API cost we don't want to pay for no-op re-ingests.
+The ingestion pipeline - processes every supported SOP/policy file
+(.txt, .md, .markdown, .pdf, .docx) in a directory through:
+  load -> version check -> structure check -> chunk -> tag entities
+  -> extract structured facts (configurable) -> batch embed -> atomic upsert.
 """
+import logging
+
+from app.config.engine_config import get_engine_config
 from app.ingestion.embeddings.embedder import embed_chunks
-from app.ingestion.loaders.txt_loader import TxtLoader
+from app.ingestion.loaders.factory import MultiFormatLoader
 from app.ingestion.processors.chunker import chunk_sop
 from app.ingestion.processors.entity_tagger import tag_entities_for_chunks
+from app.ingestion.processors.fact_extractor import extract_facts_for_chunks
 from app.ingestion.processors.structure_validator import assess_structure_quality
 from app.repositories.document_repository import (
     ChunkRecord,
+    FactRecord,
     get_document_version,
     upsert_document,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
-    """Processes every .txt file in source_dir. Returns a summary dict
-    with counts of documents inserted/updated/skipped, for visibility
-    into what actually happened on a given run."""
-    loader = TxtLoader()
+    """Processes every supported file in source_dir and returns a summary dict."""
+    loader = MultiFormatLoader()
     docs = loader.load_all(source_dir)
+    config = get_engine_config()
 
     summary = {
         "inserted": 0, "updated": 0, "skipped_unchanged": 0,
-        "flagged_structure": 0, "errors": [],
+        "flagged_structure": 0, "facts_extracted": 0, "errors": [],
     }
 
     for doc in docs:
@@ -58,12 +51,6 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
                     print(f"SKIP (unchanged, v{incoming_version}): {title}")
                 continue
 
-            # Check structure quality BEFORE chunking - see
-            # app/ingestion/processors/structure_validator.py. This is
-            # a deliberate gate: a flattened/messy file gets flagged
-            # and skipped rather than silently chunked badly, which
-            # would produce unreliable heading boundaries and later
-            # cause wrong or incomplete answers.
             quality = assess_structure_quality(doc.body)
             if not quality.is_reliable:
                 summary["flagged_structure"] += 1
@@ -74,14 +61,42 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
                 continue
 
             chunks = chunk_sop(doc.body, doc_title=title)
+            if not chunks:
+                summary["errors"].append(f"{title}: produced 0 chunks")
+                continue
 
             category = doc.metadata.get("Category")
             sub_category = doc.metadata.get("Sub Category")
 
-            tags_by_index = tag_entities_for_chunks(
-                chunks, doc_title=title, category=category, sub_category=sub_category
-            )
+            try:
+                tags_by_index = tag_entities_for_chunks(
+                    chunks, doc_title=title, category=category, sub_category=sub_category
+                )
+            except Exception as tag_exc:
+                logger.warning("Entity tagging skipped for %s: %s", title, tag_exc)
+                tags_by_index = {}
+
             embeddings_by_index = embed_chunks(chunks)
+
+            fact_records: list[FactRecord] = []
+            if config.enable_fact_extraction:
+                try:
+                    facts_by_index = extract_facts_for_chunks(chunks, doc_title=title)
+                    for idx, extracted_list in facts_by_index.items():
+                        for ef in extracted_list:
+                            fact_records.append(
+                                FactRecord(
+                                    chunk_index=idx,
+                                    policy=ef.policy,
+                                    value=ef.value,
+                                    condition=ef.condition,
+                                    source_heading=ef.source_heading,
+                                )
+                            )
+                except Exception as fact_exc:
+                    # Fact extraction is a precision enhancement; log and proceed
+                    # with chunk ingestion rather than dropping the whole document.
+                    logger.warning("Fact extraction skipped for %s: %s", title, fact_exc)
 
             chunk_records = []
             for chunk in chunks:
@@ -102,18 +117,22 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
                 )
 
             metadata_with_source = {**doc.metadata, "source_ref": doc.source_ref}
-            upsert_document(metadata_with_source, chunk_records)
+            upsert_document(metadata_with_source, chunk_records, facts=fact_records)
+            summary["facts_extracted"] += len(fact_records)
 
             if existing_version is None:
                 summary["inserted"] += 1
                 if verbose:
-                    print(f"INSERT (new, v{incoming_version}): {title} - {len(chunks)} chunks")
+                    print(
+                        f"INSERT (new, v{incoming_version}): {title} "
+                        f"- {len(chunks)} chunks, {len(fact_records)} facts"
+                    )
             else:
                 summary["updated"] += 1
                 if verbose:
                     print(
                         f"UPDATE (v{existing_version} -> v{incoming_version}): "
-                        f"{title} - {len(chunks)} chunks"
+                        f"{title} - {len(chunks)} chunks, {len(fact_records)} facts"
                     )
 
         except Exception as e:

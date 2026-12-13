@@ -18,7 +18,7 @@ The purpose of STLC is to ensure that software is tested systematically, defects
 Entry Criteria
 Before testing begins, ensure:
 
-* Requirement is documented and available in Meld-EP / Task.
+* Requirement is documented and available in Jira / Task.
 * Requirement understanding is completed.
 * Necessary access is provided.
 * Test environment is available.

@@ -1,16 +1,18 @@
 """
-Splits a parsed SOP body into rule-safe chunks.
+Splits a parsed SOP/policy body into rule-safe chunks.
 
-Core rule from the architecture docs: never split a heading's bullet list
-away from its lead-in sentence, and never split a numbered FAQ item's
-question away from its answer.
-
-Detects structure generically (blank-line-separated blocks, heading vs.
-list vs. lead-in-sentence), not by hardcoding section names like
-"Purpose" or "Entry Criteria" - so it works on SOPs it hasn't seen.
+Core invariants:
+  - Never split a heading's bullet list away from its lead-in sentence.
+  - Never split a numbered FAQ item's question away from its answer.
+  - Preserve Markdown ATX heading hierarchies (`# H1 > ## H2`) and
+    Markdown pipe tables (`| ... |`).
+  - Cap oversized prose chunks cleanly at `max_chunk_chars` with
+    sentence/line overlap without altering normal rule-unit chunks.
 """
 import re
 from dataclasses import dataclass
+
+from app.config.engine_config import get_engine_config
 
 
 @dataclass
@@ -21,16 +23,20 @@ class Chunk:
 
 
 HEADING_LINE = re.compile(r"^[A-Z][A-Za-z0-9 /()\-]{2,60}$")
+MD_HEADING_LINE = re.compile(r"^(#{1,4})\s+(.+)$")
 NUMBERED_ITEM = re.compile(r"^\d+\.\s+.+")
-BULLET_LINE = re.compile(r"^-\s+.+")
+BULLET_LINE = re.compile(r"^[\-\*]\s+.+")
 LEADIN_SENTENCE = re.compile(r".+:\s*$")
 
 
 def _is_heading(line: str, next_line: str) -> bool:
-    """A line is treated as a heading if it's short, title-cased-ish,
-    has no ending punctuation, and is NOT itself a bullet or numbered item."""
+    """A plain-text line is treated as a heading if it's short,
+    title-cased-ish, has no ending punctuation, and is NOT a bullet or
+    numbered item."""
     line = line.strip()
-    if not line or BULLET_LINE.match(line) or NUMBERED_ITEM.match(line):
+    if not line or BULLET_LINE.match(line) or NUMBERED_ITEM.match(line) or MD_HEADING_LINE.match(line):
+        return False
+    if line.startswith("|"):
         return False
     if line.endswith((".", ",", ":", "?")):
         return False
@@ -48,18 +54,8 @@ def _split_into_blocks(body: str) -> list[str]:
 def chunk_document(body: str, doc_title: str = "") -> list[Chunk]:
     blocks = _split_into_blocks(body)
     chunks: list[Chunk] = []
-    # pending_parent holds a lone top-level heading that hasn't yet been
-    # "claimed" by its one immediate child block. Only the SINGLE next
-    # heading+content block nests under it - this is a deliberate,
-    # predictable limit, not a guess: plain text with no indentation gives
-    # no reliable way to know how many children a grouping heading
-    # actually has, so we don't try to infer it. Content is never dropped
-    # or merged wrong; at worst a block that should be nested 2 levels
-    # deep is labelled 1 level deep instead - a labelling limitation,
-    # not a content bug. Numbered-item sequences are the one exception:
-    # a numbered list continuing is NOT ambiguous, so the parent label
-    # persists across the whole run (see Case 3 below).
     pending_parent: str | None = None
+    md_stack: list[tuple[int, str]] = []
 
     i = 0
     while i < len(blocks):
@@ -67,20 +63,36 @@ def chunk_document(body: str, doc_title: str = "") -> list[Chunk]:
         lines = block.split("\n")
         first_line = lines[0].strip()
 
-        # Case 1: a lone heading line on its own - becomes a candidate
-        # parent for exactly the next block, then is cleared.
-        if len(lines) == 1 and _is_heading(first_line, ""):
-            pending_parent = first_line
+        # Markdown ATX heading (# / ## / ### / ####)
+        md_match = MD_HEADING_LINE.match(first_line)
+        if md_match:
+            level = len(md_match.group(1))
+            heading_text = md_match.group(2).strip()
+            while md_stack and md_stack[-1][0] >= level:
+                md_stack.pop()
+            md_stack.append((level, heading_text))
+            path = " > ".join(h for _, h in md_stack)
+            pending_parent = path
+            rest = "\n".join(lines[1:]).strip()
+            if rest:
+                chunks.append(Chunk(heading_path=path, content=f"{heading_text}\n{rest}"))
             i += 1
             continue
 
-        # Case 2: heading + its own content in the same block
+        # Case 1: a lone plain-text heading line on its own - candidate parent
+        if len(lines) == 1 and _is_heading(first_line, ""):
+            pending_parent = first_line
+            md_stack.clear()
+            i += 1
+            continue
+
+        # Case 2: plain-text heading + its own content in the same block
         if _is_heading(first_line, lines[1] if len(lines) > 1 else ""):
             heading = first_line
             rest = "\n".join(lines[1:]).strip()
             if pending_parent:
                 path = f"{pending_parent} > {heading}"
-                pending_parent = None  # claimed - next block is top-level again
+                pending_parent = None
             else:
                 path = heading
             if rest:
@@ -88,24 +100,18 @@ def chunk_document(body: str, doc_title: str = "") -> list[Chunk]:
             i += 1
             continue
 
-        # Case 3: numbered FAQ items - Q/A pair is its own rule unit.
-        # Unlike heading nesting (Case 2), a numbered sequence continuing
-        # is NOT ambiguous - item 2 clearly still belongs to the same FAQ
-        # group as item 1, so the parent label persists across the whole
-        # run of numbered items, not just the first one.
+        # Case 3: numbered FAQ items - keep parent label across the run
         if NUMBERED_ITEM.match(first_line):
             path = pending_parent or doc_title
             chunks.append(Chunk(heading_path=path, content=block))
-            # do NOT clear pending_parent here - let it carry to the next
-            # numbered item too. It only clears once something else
-            # (a new heading) claims or overrides it.
             i += 1
             continue
 
-        # Case 4: bare paragraph, no heading detected
+        # Case 4: bare paragraph / table / bullet block
         path = pending_parent or doc_title
         chunks.append(Chunk(heading_path=path, content=block))
-        pending_parent = None
+        if not md_stack:
+            pending_parent = None
         i += 1
 
     for idx, c in enumerate(chunks):
@@ -117,7 +123,7 @@ def chunk_document(body: str, doc_title: str = "") -> list[Chunk]:
 def _merge_orphan_leadins(chunks: list[Chunk]) -> list[Chunk]:
     """Safety net: if a chunk's content ends with a lead-in sentence like
     '...containing:' and has no bullets after it, merge it forward into
-    the next chunk. Catches heading/list splits the block-splitter missed."""
+    the next chunk."""
     merged: list[Chunk] = []
     i = 0
     while i < len(chunks):
@@ -139,8 +145,57 @@ def _merge_orphan_leadins(chunks: list[Chunk]) -> list[Chunk]:
     return merged
 
 
-def chunk_sop(body: str, doc_title: str = "") -> list[Chunk]:
+def _split_oversized_chunks(
+    chunks: list[Chunk], max_chars: int, overlap_chars: int
+) -> list[Chunk]:
+    """Splits any chunk exceeding `max_chars` at line/sentence boundaries
+    while preserving heading_path and small overlap. Leaves normal
+    rule-unit chunks untouched."""
+    if max_chars <= 0:
+        return chunks
+
+    bounded: list[Chunk] = []
+    for c in chunks:
+        if len(c.content) <= max_chars:
+            bounded.append(c)
+            continue
+
+        text = c.content
+        start = 0
+        while start < len(text):
+            end = min(start + max_chars, len(text))
+            if end < len(text):
+                # Prefer splitting on newline or sentence boundary
+                split_at = max(
+                    text.rfind("\n", start, end),
+                    text.rfind(". ", start, end),
+                )
+                if split_at > start + (max_chars // 3):
+                    end = split_at + 1
+            piece = text[start:end].strip()
+            if piece:
+                bounded.append(Chunk(heading_path=c.heading_path, content=piece))
+            if end >= len(text):
+                break
+            start = max(end - overlap_chars, start + 1)
+
+    for idx, c in enumerate(bounded):
+        c.chunk_index = idx
+    return bounded
+
+
+def chunk_sop(
+    body: str,
+    doc_title: str = "",
+    max_chunk_chars: int | None = None,
+    chunk_overlap_chars: int | None = None,
+) -> list[Chunk]:
     """Public entry point: parsed SOP body in, rule-safe chunks out."""
+    config = get_engine_config()
+    max_chars = config.max_chunk_chars if max_chunk_chars is None else max_chunk_chars
+    overlap = config.chunk_overlap_chars if chunk_overlap_chars is None else chunk_overlap_chars
+
     chunks = chunk_document(body, doc_title)
     chunks = _merge_orphan_leadins(chunks)
+    chunks = _split_oversized_chunks(chunks, max_chars=max_chars, overlap_chars=overlap)
     return chunks

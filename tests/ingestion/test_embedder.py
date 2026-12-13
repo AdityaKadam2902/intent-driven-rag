@@ -110,8 +110,34 @@ def test_embed_chunks_paces_calls_but_not_before_the_first(mock_sleep, mock_get_
         Chunk(heading_path="C", content="c", chunk_index=2),
     ]
 
-    results = embed_chunks(chunks)
+    results = embed_chunks(chunks, batch_size=1)
 
     assert mock_sleep.call_count == 2
     assert len(results) == 3
     assert results[0] == [0.1]
+
+
+@patch("app.ingestion.embeddings.embedder.get_client")
+@patch("app.ingestion.embeddings.embedder.time.sleep")
+def test_embed_chunks_batches_multiple_chunks_into_one_call(mock_sleep, mock_get_client):
+    from app.ingestion.processors.chunker import Chunk
+
+    e0, e1, e2 = MagicMock(values=[0.1]), MagicMock(values=[0.2]), MagicMock(values=[0.3])
+    resp = MagicMock()
+    resp.embeddings = [e0, e1, e2]
+
+    mock_client = MagicMock()
+    mock_client.models.embed_content.return_value = resp
+    mock_get_client.return_value = mock_client
+
+    chunks = [
+        Chunk(heading_path="A", content="a", chunk_index=0),
+        Chunk(heading_path="B", content="b", chunk_index=1),
+        Chunk(heading_path="C", content="c", chunk_index=2),
+    ]
+
+    results = embed_chunks(chunks, batch_size=20)
+
+    mock_client.models.embed_content.assert_called_once()
+    mock_sleep.assert_not_called()
+    assert results == {0: [0.1], 1: [0.2], 2: [0.3]}

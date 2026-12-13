@@ -11,9 +11,9 @@ approach:
 
 Fix, in two parts:
   - Coarse topic tags (category, sub_category) are pulled directly from
-    the document's own Meldep metadata - zero AI cost, zero drift risk,
+    the document's own source metadata - zero AI cost, zero drift risk,
     always present. This is more authoritative than anything an LLM
-    would invent anyway, since it's Meldep's own real taxonomy.
+    would invent anyway, since it's the organization's own taxonomy.
   - Fine-grained topic tags are still AI-chosen, but constrained to a
     fixed vocabulary (FINE_GRAINED_TOPICS below), built from what
     actually appeared across real live-tested SOP samples, consolidated
@@ -30,7 +30,7 @@ from app.config.engine_config import get_engine_config
 from pydantic import BaseModel, Field
 from google.genai import types
 
-from app.llm.gemini import DEFAULT_MODEL, get_client
+from app.llm.gemini import DEFAULT_MODEL, get_client, with_gemini_breaker
 
 # Built from what was actually observed across the 3 real live-tested
 # SOP samples (WFH policy, Testing Process/STLC, SDLC Module), with
@@ -140,7 +140,8 @@ def tag_entities(
         topic_list="\n".join(f"- {t}" for t in FINE_GRAINED_TOPICS),
     )
 
-    response = client.models.generate_content(
+    response = with_gemini_breaker(
+        client.models.generate_content,
         model=DEFAULT_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(

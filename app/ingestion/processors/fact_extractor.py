@@ -13,7 +13,7 @@ LLM call cost is a one-time ingestion cost, not a per-question cost.
 from pydantic import BaseModel, Field
 
 from app.config.engine_config import get_engine_config
-from app.llm.gemini import DEFAULT_MODEL, get_client
+from app.llm.gemini import DEFAULT_MODEL, get_client, with_gemini_breaker
 from google.genai import types
 
 
@@ -79,7 +79,8 @@ def extract_facts(content: str, doc_title: str = "") -> list[ExtractedFact]:
     client = get_client()
     prompt = EXTRACTION_PROMPT.format(doc_title=doc_title, content=content)
 
-    response = client.models.generate_content(
+    response = with_gemini_breaker(
+        client.models.generate_content,
         model=DEFAULT_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(

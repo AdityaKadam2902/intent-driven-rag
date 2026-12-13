@@ -1,8 +1,8 @@
 """
-Loader interface - the contract between "however Meldep's data actually
+Loader interface - the contract between "however the organization's data actually
 arrives" and everything downstream in the pipeline.
 
-Meldep's team is deciding the real delivery mechanism separately (webhook,
+the organization's team is deciding the real delivery mechanism separately (webhook,
 polling, direct DB access - not yet decided). Whatever it turns out to be,
 it should produce a ParsedDocument and nothing downstream should need to
 change. Today there is exactly one implementation, TxtLoader, but this

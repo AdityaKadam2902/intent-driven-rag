@@ -5,7 +5,7 @@ key cascades, and array/vector column types are exactly the kind of
 thing a mock would hide bugs in. Requires a running Postgres with the
 schema applied - see README for setup, or run:
 
-    psql -d meldep_sop_dev -f app/database/schema.sql
+    psql -d intent_rag -f app/database/schema.sql
 
 Each test cleans up after itself so tests can run repeatedly.
 """
@@ -23,12 +23,6 @@ from app.repositories.document_repository import (
     upsert_document,
 )
 from app.database.postgres import get_connection
-from app.repositories.document_repository import (
-    ChunkRecord,
-    get_document_version,
-    get_servable_chunk_count,
-    upsert_document,
-)
 
 
 def _cleanup(title: str):
@@ -307,3 +301,21 @@ def test_get_ingested_documents_orders_most_recent_first(sample_chunks):
     finally:
         _cleanup(title_a)
         _cleanup(title_b)
+
+
+def test_same_version_upsert_replaces_chunks_without_duplication(sample_chunks):
+    title = "TEST_DOC_same_version_dedup"
+    _cleanup(title)
+    try:
+        metadata = {
+            "Title": title, "Category": "HR", "Sub Category": "WFH",
+            "Version": "1.0", "Status": "Published", "Is Active": "Active",
+        }
+        doc_id_1 = upsert_document(metadata, sample_chunks)
+        doc_id_2 = upsert_document(metadata, sample_chunks[:1])
+        assert doc_id_1 == doc_id_2
+        docs = [d for d in get_ingested_documents() if d["title"] == title]
+        assert len(docs) == 1
+        assert docs[0]["chunk_count"] == 1
+    finally:
+        _cleanup(title)

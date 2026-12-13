@@ -221,3 +221,75 @@ def test_precomputed_query_vector_skips_the_embedding_call(mock_embed_query):
         assert len(results) == 3 and results[0].heading_path == "Approval"
     finally:
         _cleanup()
+
+
+@patch("app.retrieval.retrievers.hybrid_retriever.embed_query")
+def test_entity_overlap_boosts_matching_role_chunk(mock_embed_query):
+    """When two chunks have identical vector+text relevance, the one
+    matching the query's entity tags (roles/people/topics) must score higher."""
+    _cleanup()
+    try:
+        conn = get_connection()
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO sop_documents (title, category, sub_category, version, status, is_active) "
+                    "VALUES (%s, 'HR', 'WFH', '1.0', 'Published', 'Active') RETURNING id",
+                    (TEST_TITLE,),
+                )
+                doc_id = cur.fetchone()[0]
+                vec = [0.1] * 768
+                cur.execute(
+                    """
+                    INSERT INTO sop_chunks
+                        (document_id, document_version, chunk_index, heading_path,
+                         content, category, sub_category, people, roles,
+                         fine_grained_topics, embedding)
+                    VALUES
+                        (%s, '1.0', 0, 'General Policy', 'Leave policy overview.', 'HR', 'WFH', '{}', '{"Employee"}', '{"approval"}', %s),
+                        (%s, '1.0', 1, 'Intern Policy', 'Leave policy overview.', 'HR', 'WFH', '{}', '{"Intern"}', '{"eligibility"}', %s)
+                    """,
+                    (doc_id, vec, doc_id, vec),
+                )
+        conn.close()
+
+        mock_embed_query.return_value = [0.1] * 768
+        results = hybrid_search(
+            "leave policy",
+            limit=10,
+            _filter_document_title=TEST_TITLE,
+            query_entities={"people": [], "roles": ["Intern"], "topics": ["eligibility"]},
+        )
+
+        assert len(results) == 2
+        assert results[0].heading_path == "Intern Policy"
+        assert results[0].entity_score > results[1].entity_score
+        assert results[0].combined_score > results[1].combined_score
+    finally:
+        _cleanup()
+
+
+def test_results_are_resorted_by_combined_score_after_entity_boost(monkeypatch):
+    """The SQL orders by its own rank_order while Python applies a stronger
+    entity boost when computing combined_score. The returned list must be
+    re-sorted so its order matches the scores callers consume."""
+    rows = [
+        ("A", "d1", "Test", "1.0", "A", "c", None, None, [], [], [],
+         0.95, 0.0, 1, 100, 0, 0.0),
+        ("B", "d1", "Test", "1.0", "B", "c", None, None, [], [], [],
+         0.90, 0.0, 2, 101, 2, 0.0),
+    ]
+    monkeypatch.setattr(
+        "app.retrieval.retrievers.hybrid_retriever.with_db_breaker",
+        lambda fn, *args, **kwargs: rows,
+    )
+
+    results = hybrid_search(
+        "q",
+        limit=2,
+        query_vector=[0.1] * 768,
+        query_entities={"people": [], "roles": ["x"], "topics": []},
+    )
+
+    assert [r.chunk_id for r in results] == ["B", "A"]
+    assert results[0].combined_score >= results[1].combined_score

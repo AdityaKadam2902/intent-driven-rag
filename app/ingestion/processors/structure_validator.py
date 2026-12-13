@@ -1,44 +1,18 @@
 """
 Structure-quality validation - runs BEFORE chunking, not instead of it.
 
-Real-world evidence for why this exists: the first raw .txt Sir shared
-(STLC/Testing Process, before we hand-cleaned it) had headings like
-"Document Repository" glued directly onto the end of the PREVIOUS
-section's content, with no blank line separating them - e.g. "...The
-OneDrive folder path should be mentioned in the Test Plan document.
-Test Case Design Before writing test cases..." with "Test Case Design"
-being a heading that got merged into the prior paragraph. Our chunker
-relies on blank lines to find block boundaries; a heading with no blank
-line before it becomes invisible to that logic and gets swallowed into
-the wrong chunk.
-
-Rather than build complex reconstruction logic to guess where headings
-and bullets used to be (unreliable, and only ever a guess), this module
-does the safer, more honest thing: detect when heading-shaped lines
-appear to be merged into the middle of a block (not calling this at 100%
-reliable since it's a heuristic, but demonstrably better than only
-checking blank-line ratio or block length), and say so clearly - so a
-human can review it - instead of silently producing bad chunks that
-later cause wrong or incomplete answers.
-
-This is a deliberate design choice: fail safely and visibly, rather
-than guess confidently and be wrong - the same principle used
-throughout this project (see the chunker's own docstring for the
-nesting-ambiguity case, handled the same way).
+Detects when heading-shaped lines appear glued mid-block in plain-text
+exports, or when substantial prose lacks any structural markers (blank
+lines, bullets, numbering, Markdown headings, or tables).
 """
 import re
 from dataclasses import dataclass
 
-# Bullets in real Meldep exports have appeared as both "-" and "*" -
-# the raw STLC text Sir shared used "*", our hand-cleaned samples use
-# "-". Recognize both so bullet-detection doesn't itself become a
-# false-positive source.
 BULLET_LINE = re.compile(r"^[\-\*]\s+.+", re.MULTILINE)
 NUMBERED_ITEM = re.compile(r"^\d+\.\s+.+", re.MULTILINE)
+MD_HEADING = re.compile(r"^#{1,4}\s+.+", re.MULTILINE)
+MD_TABLE_ROW = re.compile(r"^\|.+\|\s*$", re.MULTILINE)
 
-# Same heading shape the chunker itself uses (kept in sync deliberately -
-# see app/ingestion/processors/chunker.py HEADING_LINE) - short,
-# title-case-ish, no ending punctuation.
 HEADING_SHAPED_LINE = re.compile(r"^[A-Z][A-Za-z0-9 /()\-]{2,60}$")
 
 
@@ -53,19 +27,18 @@ class StructureQualityReport:
 
 
 def _count_mid_block_headings(body: str) -> int:
-    """The most direct, precise signal: scan each blank-line-separated
-    block, and count heading-shaped lines that appear AFTER the first
-    line of that block. A heading-shaped line in the middle of a block
-    means it got glued onto prior content with no blank-line separator
-    before it - exactly the defect found in the real raw STLC text
-    (e.g. "Document Repository" appearing mid-paragraph)."""
     blocks = re.split(r"\n\s*\n", body.strip())
     count = 0
     for block in blocks:
-        lines = [l.strip() for l in block.split("\n") if l.strip()]
-        for line in lines[1:]:  # skip the first line - only check the rest
-            is_bullet_or_numbered = BULLET_LINE.match(line) or NUMBERED_ITEM.match(line)
-            if not is_bullet_or_numbered and HEADING_SHAPED_LINE.match(line):
+        lines = [ln.strip() for ln in block.split("\n") if ln.strip()]
+        for line in lines[1:]:
+            is_structured = (
+                BULLET_LINE.match(line)
+                or NUMBERED_ITEM.match(line)
+                or MD_HEADING.match(line)
+                or line.startswith("|")
+            )
+            if not is_structured and HEADING_SHAPED_LINE.match(line):
                 count += 1
     return count
 
@@ -76,12 +49,6 @@ def assess_structure_quality(
     max_reasonable_block_words: int = 150,
     max_mid_block_headings: int = 0,
 ) -> StructureQualityReport:
-    """Checks whether a document's plain-text structure looks reliable
-    enough for the chunker's blank-line/bullet-based heuristics to work
-    correctly. Returns a report, not a boolean - callers decide what to
-    do (skip ingestion, log a warning, flag for manual review, etc.)
-    rather than this function making that call unilaterally.
-    """
     warnings = []
 
     lines = body.split("\n")
@@ -91,10 +58,18 @@ def assess_structure_quality(
 
     has_bullets = bool(BULLET_LINE.search(body))
     has_numbers = bool(NUMBERED_ITEM.search(body))
-    has_bullets_or_numbering = has_bullets or has_numbers
+    has_md_structure = bool(MD_HEADING.search(body) or MD_TABLE_ROW.search(body))
+    has_bullets_or_numbering = has_bullets or has_numbers or has_md_structure
 
     blocks = re.split(r"\n\s*\n", body.strip())
-    word_counts = [len(b.split()) for b in blocks if b.strip()]
+    word_counts: list[int] = []
+    for b in blocks:
+        if not b.strip():
+            continue
+        b_lines = [ln.strip() for ln in b.split("\n") if ln.strip()]
+        if b_lines and all(ln.startswith("|") for ln in b_lines):
+            continue
+        word_counts.append(len(b.split()))
     longest_block_word_count = max(word_counts) if word_counts else 0
 
     mid_block_heading_count = _count_mid_block_headings(body)
@@ -105,9 +80,8 @@ def assess_structure_quality(
             f"appearing in the middle of a block instead of starting "
             f"their own block - this means a heading got glued onto "
             f"the end of the previous section with no blank line "
-            f"before it, exactly the defect found in the original raw "
-            f"STLC export before it was hand-cleaned. The chunker will "
-            f"likely swallow this heading into the wrong section."
+            f"before it. The chunker will likely swallow this heading "
+            f"into the wrong section."
         )
 
     if blank_line_ratio < min_blank_line_ratio:
@@ -119,7 +93,7 @@ def assess_structure_quality(
 
     if not has_bullets_or_numbering and len(body.split()) > 100:
         warnings.append(
-            "No bullet points or numbered items detected in a "
+            "No bullet points, numbered items, or Markdown structure detected in a "
             "substantial document - list items may be flattened into "
             "run-on sentences, making it hard to tell where one item "
             "ends and the next begins."

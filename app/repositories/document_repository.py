@@ -1,20 +1,11 @@
 """
-Document repository - the ONLY place that writes to sop_documents and
-sop_chunks. Nodes/pipeline code call these functions, never raw SQL
-directly - this is what lets the data-delivery mechanism (still
-undecided by Meldep's team) change later without touching anything
-that calls this repository.
-
-This is also where the answer to "what happens to old facts/tags when
-a document changes" actually gets implemented: upsert_document() is
-atomic - new chunks are fully written before old ones for that
-document are deleted, all in one transaction. There is never a moment
-where a query could see a half-updated document, and nothing from a
-previous version lingers after a successful update.
+Document repository - the ONLY place that writes to sop_documents,
+sop_chunks, and sop_facts.
 """
 from dataclasses import dataclass
 
 from app.database.postgres import get_connection
+from app.ingestion.loaders.metadata_parser import parse_allowed_roles
 
 
 @dataclass
@@ -30,11 +21,16 @@ class ChunkRecord:
     embedding: list[float]
 
 
+@dataclass
+class FactRecord:
+    chunk_index: int | None
+    policy: str
+    value: str
+    condition: str | None
+    source_heading: str | None
+
+
 def get_document_version(title: str) -> str | None:
-    """Returns the currently stored version for a document title, or
-    None if it doesn't exist yet. Used by the ingestion pipeline to
-    decide: skip (same version), update (newer version), or insert
-    (new document) - see app/ingestion/pipeline.py (not yet built)."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -52,23 +48,16 @@ def get_document_version(title: str) -> str | None:
 def upsert_document(
     metadata: dict,
     chunks: list[ChunkRecord],
+    facts: list[FactRecord] | None = None,
 ) -> str:
-    """Atomically writes a document and its chunks. If a document with
-    the same title already exists, its old chunks are deleted as part
-    of the SAME transaction that inserts the new ones - so a query
-    running concurrently either sees the complete old version or the
-    complete new version, never a mix, and never a moment with no
-    chunks at all for a document that should have them.
+    """Atomically writes a document, its chunks, and optional structured
+    facts, replacing any prior version in the same transaction."""
+    allowed_roles = parse_allowed_roles(metadata.get("Allowed Roles"))
 
-    Returns the new document_id (as a string).
-    """
     conn = get_connection()
     try:
-        with conn:  # transaction: commits on success, rolls back on any exception
+        with conn:
             with conn.cursor() as cur:
-                # Find existing document (if any) by title, to know
-                # whether this is an update (delete old chunks after
-                # inserting new ones) or a brand new document.
                 cur.execute(
                     "SELECT id FROM sop_documents WHERE title = %s "
                     "ORDER BY ingested_at DESC LIMIT 1",
@@ -77,17 +66,17 @@ def upsert_document(
                 existing = cur.fetchone()
                 old_document_id = existing[0] if existing else None
 
-                # Insert the new document row (new version).
                 cur.execute(
                     """
                     INSERT INTO sop_documents
                         (title, category, sub_category, version, status,
-                         is_active, created_by, created_date, updated_by,
-                         updated_date, source_ref)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         is_active, allowed_roles, created_by, created_date,
+                         updated_by, updated_date, source_ref)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (title, version) DO UPDATE
                         SET status = EXCLUDED.status,
-                            is_active = EXCLUDED.is_active
+                            is_active = EXCLUDED.is_active,
+                            allowed_roles = EXCLUDED.allowed_roles
                     RETURNING id
                     """,
                     (
@@ -97,6 +86,7 @@ def upsert_document(
                         metadata.get("Version"),
                         metadata.get("Status"),
                         metadata.get("Is Active"),
+                        allowed_roles,
                         metadata.get("Created By"),
                         metadata.get("Created Date"),
                         metadata.get("Updated By"),
@@ -106,7 +96,11 @@ def upsert_document(
                 )
                 new_document_id = cur.fetchone()[0]
 
-                # Insert every new chunk for this document/version.
+                if old_document_id and old_document_id == new_document_id:
+                    cur.execute("DELETE FROM sop_facts WHERE document_id = %s", (new_document_id,))
+                    cur.execute("DELETE FROM sop_chunks WHERE document_id = %s", (new_document_id,))
+
+                chunk_id_by_index: dict[int, str] = {}
                 for c in chunks:
                     cur.execute(
                         """
@@ -115,6 +109,7 @@ def upsert_document(
                              heading_path, content, category, sub_category,
                              people, roles, fine_grained_topics, embedding)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
                         """,
                         (
                             new_document_id,
@@ -130,14 +125,32 @@ def upsert_document(
                             c.embedding,
                         ),
                     )
+                    chunk_id_by_index[c.chunk_index] = cur.fetchone()[0]
 
-                # Only now, after the new chunks are fully written in
-                # this same transaction, remove the OLD document row
-                # (if this was an update, not a brand new document).
-                # ON DELETE CASCADE removes its old chunks automatically.
-                # This is the atomic swap: if anything above failed, this
-                # line never runs and the whole transaction rolls back -
-                # the old version stays fully intact and queryable.
+                for f in facts or []:
+                    chunk_id = (
+                        chunk_id_by_index.get(f.chunk_index)
+                        if f.chunk_index is not None
+                        else None
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO sop_facts
+                            (document_id, document_version, chunk_id,
+                             policy, value, condition, source_heading)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            new_document_id,
+                            metadata.get("Version"),
+                            chunk_id,
+                            f.policy,
+                            f.value,
+                            f.condition,
+                            f.source_heading,
+                        ),
+                    )
+
                 if old_document_id and old_document_id != new_document_id:
                     cur.execute(
                         "DELETE FROM sop_documents WHERE id = %s", (old_document_id,)
@@ -148,10 +161,45 @@ def upsert_document(
         conn.close()
 
 
+def set_document_status(
+    title: str,
+    status: str,
+    is_active: str,
+    allowed_roles: list[str] | None = None,
+) -> bool:
+    """Updates publish/active lifecycle state (and optionally ACL roles) for a document."""
+    conn = get_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                if allowed_roles is not None:
+                    cur.execute(
+                        "UPDATE sop_documents SET status = %s, is_active = %s, allowed_roles = %s WHERE title = %s",
+                        (status, is_active, parse_allowed_roles(allowed_roles), title),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE sop_documents SET status = %s, is_active = %s WHERE title = %s",
+                        (status, is_active, title),
+                    )
+                return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def delete_document(title: str) -> bool:
+    """Deletes a document and cascades its chunks and structured facts."""
+    conn = get_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM sop_documents WHERE title = %s", (title,))
+                return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 def get_servable_chunk_count() -> int:
-    """Returns how many chunks currently exist for Published + Active
-    documents - a simple sanity-check query for tests and manual
-    verification, not used by the real pipeline."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -167,22 +215,31 @@ def get_servable_chunk_count() -> int:
         conn.close()
 
 
-def get_ingested_documents() -> list[dict]:
-    """Returns one row per currently-stored document: title, category,
-    sub_category, version, status, is_active, chunk_count, ingested_at.
-    Used by the web app's document management page."""
+def get_ingested_documents(user_role: str | None = None) -> list[dict]:
+    """Returns one row per currently-stored document for the web portal.
+
+    When `user_role` is supplied, only documents whose `allowed_roles`
+    include that role are returned. This mirrors the retrieval-time ACL so
+    the governance UI cannot expose documents a user is not allowed to read.
+    """
+    role = _normalize_role(user_role)
+    role_filter = "WHERE %s = ANY(d.allowed_roles)" if role is not None else ""
+    params: tuple = (role,) if role is not None else ()
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT d.title, d.category, d.sub_category, d.version,
-                       d.status, d.is_active, d.ingested_at, COUNT(c.id) AS chunk_count
+                       d.status, d.is_active, d.allowed_roles, d.ingested_at,
+                       COUNT(c.id) AS chunk_count
                 FROM sop_documents d
                 LEFT JOIN sop_chunks c ON c.document_id = d.id
+                {role_filter}
                 GROUP BY d.id
                 ORDER BY d.ingested_at DESC
-                """
+                """,
+                params,
             )
             rows = cur.fetchall()
             return [
@@ -193,10 +250,69 @@ def get_ingested_documents() -> list[dict]:
                     "version": r[3],
                     "status": r[4],
                     "is_active": r[5],
-                    "ingested_at": r[6],
-                    "chunk_count": r[7],
+                    "allowed_roles": r[6] or [],
+                    "ingested_at": r[7],
+                    "chunk_count": r[8],
                 }
                 for r in rows
             ]
     finally:
         conn.close()
+
+
+def get_facts_for_document(title: str, user_role: str | None = None) -> list[dict]:
+    """Returns structured facts for a document, optionally ACL-filtered by role."""
+    role = _normalize_role(user_role)
+    role_filter = "AND %s = ANY(d.allowed_roles)" if role is not None else ""
+    params: tuple = (title, role) if role is not None else (title,)
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT f.policy, f.value, f.condition, f.source_heading, f.document_version
+                FROM sop_facts f
+                JOIN sop_documents d ON d.id = f.document_id
+                WHERE d.title = %s
+                {role_filter}
+                ORDER BY f.id
+                """,
+                params,
+            )
+            return [
+                {
+                    "policy": r[0],
+                    "value": r[1],
+                    "condition": r[2],
+                    "source_heading": r[3],
+                    "document_version": r[4],
+                }
+                for r in cur.fetchall()
+            ]
+    finally:
+        conn.close()
+
+
+def is_document_visible(title: str, user_role: str) -> bool:
+    """True when `user_role` is permitted to read the named document."""
+    role = _normalize_role(user_role)
+    if role is None:
+        return False
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM sop_documents "
+                "WHERE title = %s AND %s = ANY(allowed_roles) LIMIT 1",
+                (title, role),
+            )
+            return cur.fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _normalize_role(user_role: str | None) -> str | None:
+    if not user_role:
+        return None
+    role = user_role.strip().lower()
+    return role or None

@@ -1,50 +1,29 @@
 """
-Embedding generation - turns chunk text into vectors for semantic search.
+Embedding generation - turns chunk text and queries into vectors.
 
-Uses gemini-embedding-001 specifically, not gemini-embedding-2:
-  - gemini-embedding-001 is GA (stable, general availability).
-  - gemini-embedding-2 still carries a "-preview" suffix as of this
-    writing, meaning its API/pricing could still change - and we've
-    already been burned once this project by a preview/deprecated
-    model being pulled early (gemini-2.5-flash, June 2026).
-  - gemini-embedding-2 is multimodal (text/image/video/audio/PDF) - we
-    have no multimodal need, SOPs are plain text only, so we'd be
-    paying 33% more for capability we don't use.
-  - Critically: the two models' embedding spaces are INCOMPATIBLE. If
-    we ever did want to switch later, every existing embedding would
-    need to be regenerated from scratch anyway - so there's no cost to
-    starting on -001 now and no easy "upgrade path" to worry about
-    losing.
-
-Task-type aware: RETRIEVAL_DOCUMENT for what gets stored (chunks),
-RETRIEVAL_QUERY for what a user asks at query time. Using the same task
-type for both measurably hurts retrieval quality - this is a documented,
-easy-to-miss mistake, called out explicitly in the architecture docs.
+Uses gemini-embedding-001 (GA) with task-type pairing:
+  - RETRIEVAL_DOCUMENT for stored chunks (supports batched calls)
+  - RETRIEVAL_QUERY for user questions
+All calls go through the shared Gemini circuit breaker.
 """
 import time
 
-from app.config.engine_config import get_engine_config
-
 from google.genai import types
 
-from app.llm.gemini import get_client
+from app.config.engine_config import get_engine_config
+from app.llm.gemini import get_client, with_gemini_breaker
+from app.observability.metrics import record_llm_call
 
 EMBEDDING_MODEL = "gemini-embedding-001"
-
-# 768 keeps storage cost down (pgvector index size, row size) with only
-# a small, documented quality trade-off vs the max 3072 - a reasonable
-# default for SOP-scale data. Revisit if retrieval quality testing
-# later shows it's not enough.
 EMBEDDING_DIMENSIONS = 768
 
 
 def embed_document_chunk(text: str) -> list[float]:
-    """Embed a chunk of SOP content for STORAGE. Must use
-    RETRIEVAL_DOCUMENT - using RETRIEVAL_QUERY here would hurt search
-    quality even though the API call would still succeed without
-    error, which is exactly what makes this mistake easy to miss."""
+    """Embed a single chunk of SOP content for STORAGE."""
     client = get_client()
-    response = client.models.embed_content(
+    record_llm_call("gemini", "embed")
+    response = with_gemini_breaker(
+        client.models.embed_content,
         model=EMBEDDING_MODEL,
         contents=text,
         config=types.EmbedContentConfig(
@@ -55,11 +34,30 @@ def embed_document_chunk(text: str) -> list[float]:
     return response.embeddings[0].values
 
 
-def embed_query(text: str) -> list[float]:
-    """Embed a user's question at query time. Must use RETRIEVAL_QUERY,
-    not RETRIEVAL_DOCUMENT - see module docstring."""
+def embed_document_batch(texts: list[str]) -> list[list[float]]:
+    """Embed a batch of chunk texts in one Gemini API call."""
+    if not texts:
+        return []
     client = get_client()
-    response = client.models.embed_content(
+    record_llm_call("gemini", "embed")
+    response = with_gemini_breaker(
+        client.models.embed_content,
+        model=EMBEDDING_MODEL,
+        contents=texts,
+        config=types.EmbedContentConfig(
+            task_type="RETRIEVAL_DOCUMENT",
+            output_dimensionality=EMBEDDING_DIMENSIONS,
+        ),
+    )
+    return [emb.values for emb in response.embeddings]
+
+
+def embed_query(text: str) -> list[float]:
+    """Embed a user's question at query time."""
+    client = get_client()
+    record_llm_call("gemini", "embed")
+    response = with_gemini_breaker(
+        client.models.embed_content,
         model=EMBEDDING_MODEL,
         contents=text,
         config=types.EmbedContentConfig(
@@ -70,17 +68,22 @@ def embed_query(text: str) -> list[float]:
     return response.embeddings[0].values
 
 
-def embed_chunks(chunks) -> dict[int, list[float]]:
-    """Embed every chunk of a document, keyed by chunk_index. Paced
-    with a short delay to stay under free-tier rate limits, same
-    lesson learned from fact extraction and entity tagging - see
-    https://ai.google.dev/gemini-api/docs/rate-limits.
-    This pacing is for local/manual testing only; production ingestion
-    should use the Batch API instead of one-at-a-time calls (see
-    module docstring reference to the Batch API being cheaper too)."""
-    results = {}
-    for i, chunk in enumerate(chunks):
-        if i > 0:
-            time.sleep(get_engine_config().ingestion_call_pacing_seconds)  # default 4.5s = ~13 req/min, under the 15/min free-tier cap
-        results[chunk.chunk_index] = embed_document_chunk(chunk.content)
+def embed_chunks(chunks, batch_size: int | None = None) -> dict[int, list[float]]:
+    """Embed every chunk of a document in batches, keyed by chunk_index."""
+    config = get_engine_config()
+    size = max(1, config.embedding_batch_size if batch_size is None else batch_size)
+    pacing = config.ingestion_call_pacing_seconds
+
+    results: dict[int, list[float]] = {}
+    batch_starts = range(0, len(chunks), size)
+    for batch_num, start in enumerate(batch_starts):
+        if batch_num > 0:
+            time.sleep(pacing)
+        batch = chunks[start : start + size]
+        if len(batch) == 1:
+            results[batch[0].chunk_index] = embed_document_chunk(batch[0].content)
+        else:
+            vectors = embed_document_batch([c.content for c in batch])
+            for chunk, vec in zip(batch, vectors):
+                results[chunk.chunk_index] = vec
     return results

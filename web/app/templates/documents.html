@@ -1,118 +1,197 @@
 {% extends "base.html" %}
-{% block title %}{{ assistant.name }} Documents — Meldep AgentPod{% endblock %}
-{% block head_extra %}
-{% if latest_run and latest_run.status == "running" %}
-<meta http-equiv="refresh" content="3">
-{% endif %}
-{% endblock %}
+{% block title %}Documents - {{ assistant.name }} - {{ brand_name }}{% endblock %}
 {% block content %}
-
-<div class="d-flex align-items-center justify-content-between mb-3">
-  <h4 class="mb-0"><i class="bi bi-folder"></i> {{ assistant.name }} — Documents</h4>
-  <a href="/" class="btn btn-sm btn-outline-secondary">
-    <i class="bi bi-arrow-left"></i> Dashboard
-  </a>
+<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
+  <div>
+    <h1 style="margin:0;">{{ assistant.name }} &mdash; Knowledge Governance</h1>
+    <p style="margin:0.2rem 0 0 0; color:var(--muted);">Upload `.txt`, `.md`, `.pdf`, or `.docx` policy files, run ingestion, inspect extracted structured facts, and manage document lifecycle.</p>
+  </div>
+  <div style="display:flex; gap:0.5rem;">
+    <a href="/chat/{{ assistant.id }}" class="btn btn-primary btn-sm">Back to Chat</a>
+    <a href="/" class="btn btn-sm">Dashboard</a>
+  </div>
 </div>
 
-{% if error %}
-  <div class="alert alert-danger">{{ error }}</div>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+{% if current_role(request) in ("admin", "manager") %}
+<div class="card" style="margin-top:1rem;">
+  <h2 style="margin-top:0;">Upload Policy Files &amp; Run Ingestion</h2>
+  <form method="post" action="/documents/{{ assistant.id }}/upload" enctype="multipart/form-data" style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <input type="file" name="files" multiple accept=".txt,.md,.markdown,.pdf,.docx">
+    <button type="submit" class="btn-primary">Upload Selected Files</button>
+  </form>
+
+  <h3 style="margin-bottom:0.4rem;">Staged Files</h3>
+  {% if staged_files %}
+    <ul style="margin-top:0.25rem;">
+      {% for f in staged_files %}<li><code>{{ f }}</code></li>{% endfor %}
+    </ul>
+  {% else %}
+    <p style="color:var(--muted);">No files staged yet.</p>
+  {% endif %}
+
+  <form method="post" action="/documents/{{ assistant.id }}/ingest" style="margin-top:0.65rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <button type="submit" class="btn-primary">Run ingestion now</button>
+  </form>
+</div>
 {% endif %}
 
-{% if latest_run %}
-  <div class="alert
-    {% if latest_run.status == 'running' %}alert-info
-    {% elif latest_run.status == 'success' %}alert-success
-    {% else %}alert-danger{% endif %} d-flex justify-content-between align-items-center">
-    <div>
-      {% if latest_run.status == "running" %}
-        <i class="bi bi-arrow-repeat"></i> Ingestion in progress — this page refreshes automatically...
-      {% elif latest_run.status == "success" %}
-        <i class="bi bi-check-circle"></i> Last ingestion succeeded ({{ latest_run.doc_count }} document(s) processed)
-        at {{ latest_run.finished_at.strftime("%Y-%m-%d %H:%M") if latest_run.finished_at else "" }}.
-      {% else %}
-        <i class="bi bi-x-circle"></i> Last ingestion failed: {{ latest_run.error_message }}
-      {% endif %}
-    </div>
+<div id="ingestion-status-box" class="card" data-status-url="/documents/{{ assistant.id }}/status" data-running="{{ 'true' if latest_run and latest_run.status == 'running' else 'false' }}">
+  <h2 style="margin-top:0;">Last Ingestion Run</h2>
+  <div id="ingestion-status-text">
+  {% if latest_run %}
+    <p style="margin:0;">
+      Status: <strong class="badge {% if latest_run.status == 'success' %}badge-ok{% elif latest_run.status == 'running' %}badge-warn{% else %}badge-danger{% endif %}">{{ latest_run.status }}</strong>
+      {% if latest_run.doc_count is not none %}&mdash; {{ latest_run.doc_count }} documents processed{% endif %}
+      {% if latest_run.error_message %}<br><span class="error" style="display:inline-block; margin-top:0.4rem;">{{ latest_run.error_message }}</span>{% endif %}
+    </p>
+  {% else %}
+    <p style="color:var(--muted); margin:0;">No ingestion runs recorded yet.</p>
+  {% endif %}
   </div>
-{% endif %}
+</div>
 
-<div class="row g-4">
-  <div class="col-md-5">
-    <div class="card shadow-sm">
-      <div class="card-body">
-        <h6 class="card-title">Upload SOP files</h6>
-        <form method="post" action="/documents/{{ assistant.id }}/upload" enctype="multipart/form-data" class="mb-3">
-          <input type="file" name="files" accept=".txt" multiple class="form-control mb-2" required>
-          <button type="submit" class="btn btn-outline-primary btn-sm w-100">
-            <i class="bi bi-upload"></i> Upload
-          </button>
-        </form>
-
-        {% if staged_files %}
-          <h6 class="mt-3 small text-muted">Staged, not yet ingested:</h6>
-          <ul class="small mb-3 ps-3">
-            {% for f in staged_files %}
-              <li>{{ f }}</li>
+<div class="card">
+  <h2 style="margin-top:0;">Indexed Policy Documents</h2>
+  {% if documents %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Title</th>
+          <th>Version</th>
+          <th>Status</th>
+          <th>Allowed Roles</th>
+          <th>Chunks</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in documents %}
+        <tr>
+          <td><strong>{{ d.title }}</strong><div style="font-size:0.78rem; color:var(--muted);">{{ d.category or "General" }}</div></td>
+          <td><code>v{{ d.version }}</code></td>
+          <td>
+            <span class="badge {% if d.is_active == 'Active' %}badge-ok{% else %}badge-warn{% endif %}">{{ d.status }} / {{ d.is_active }}</span>
+          </td>
+          <td>
+            {% for role in (d.allowed_roles or ['admin','manager','employee','intern']) %}
+              <span class="role-pill">{{ role }}</span>
             {% endfor %}
-          </ul>
-          <form method="post" action="/documents/{{ assistant.id }}/ingest">
-            <button type="submit" class="btn btn-primary btn-sm w-100"
-              {% if latest_run and latest_run.status == "running" %}disabled{% endif %}>
-              <i class="bi bi-gear"></i> Run ingestion
-            </button>
-          </form>
-        {% else %}
-          <p class="small text-muted mb-0">No files staged yet — upload some .txt files above.</p>
-        {% endif %}
-      </div>
-    </div>
-  </div>
+          </td>
+          <td>{{ d.chunk_count }}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-sm inspect-facts-btn" data-title="{{ d.title }}" data-facts-url="/documents/{{ assistant.id }}/facts">Inspect Facts</button>
+            {% if current_role(request) in ("admin", "manager") %}
+              <form method="post" action="/documents/{{ assistant.id }}/toggle" style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+                <input type="hidden" name="title" value="{{ d.title }}">
+                <input type="hidden" name="status" value="{{ d.status }}">
+                <input type="hidden" name="is_active" value="{{ d.is_active }}">
+                <button type="submit" class="btn-sm">{% if d.is_active == 'Active' %}Archive{% else %}Activate{% endif %}</button>
+              </form>
+            {% endif %}
+            {% if current_role(request) == "admin" %}
+              <form method="post" action="/documents/{{ assistant.id }}/delete" style="display:inline" onsubmit="return confirm('Permanently delete this document and all chunks?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+                <input type="hidden" name="title" value="{{ d.title }}">
+                <button type="submit" class="btn-sm btn-danger">Delete</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p style="color:var(--muted);">No documents indexed yet.</p>
+  {% endif %}
+</div>
 
-  <div class="col-md-7">
-    <div class="card shadow-sm">
-      <div class="card-body">
-        <h6 class="card-title">Currently ingested</h6>
-        {% if documents %}
-          <div class="table-responsive">
-            <table class="table table-sm align-middle">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Version</th>
-                  <th>Status</th>
-                  <th>Chunks</th>
-                  <th>Ingested</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for doc in documents %}
-                  <tr>
-                    <td>{{ doc.title }}</td>
-                    <td>
-                      {{ doc.category }}{% if doc.sub_category %} / {{ doc.sub_category }}{% endif %}
-                    </td>
-                    <td>{{ doc.version }}</td>
-                    <td>
-                      <span class="badge {% if doc.status == 'Published' and doc.is_active == 'Active' %}bg-success{% else %}bg-secondary{% endif %}">
-                        {{ doc.status }}{% if doc.is_active != 'Active' %} ({{ doc.is_active }}){% endif %}
-                      </span>
-                    </td>
-                    <td>{{ doc.chunk_count }}</td>
-                    <td class="small text-muted">
-                      {{ doc.ingested_at.strftime("%Y-%m-%d") if doc.ingested_at else "—" }}
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <p class="small text-muted mb-0">No documents ingested yet.</p>
-        {% endif %}
-      </div>
+<div id="facts-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
+      <h2 id="facts-modal-title" style="margin:0;">Extracted Structured Facts</h2>
+      <button type="button" id="facts-modal-close" class="btn-sm">Close</button>
     </div>
+    <div id="facts-modal-body"></div>
   </div>
 </div>
 
+<script>
+(function () {
+  var statusBox = document.getElementById("ingestion-status-box");
+  if (statusBox && statusBox.getAttribute("data-running") === "true") {
+    var statusUrl = statusBox.getAttribute("data-status-url");
+    var timer = setInterval(function () {
+      fetch(statusUrl).then(function (r) { return r.json(); }).then(function (data) {
+        var run = data.latest_run;
+        if (run && run.status !== "running") {
+          clearInterval(timer);
+          window.location.reload();
+        }
+      }).catch(function () {});
+    }, 2500);
+  }
+
+  var modal = document.getElementById("facts-modal");
+  var modalTitle = document.getElementById("facts-modal-title");
+  var modalBody = document.getElementById("facts-modal-body");
+  var closeBtn = document.getElementById("facts-modal-close");
+  if (!modal) return;
+
+  closeBtn.addEventListener("click", function () { modal.classList.remove("open"); });
+  modal.addEventListener("click", function (ev) { if (ev.target === modal) modal.classList.remove("open"); });
+
+  document.querySelectorAll(".inspect-facts-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var title = btn.getAttribute("data-title");
+      var url = btn.getAttribute("data-facts-url") + "?title=" + encodeURIComponent(title);
+      modalTitle.textContent = "Structured Facts: " + title;
+      modalBody.textContent = "Loading extracted facts...";
+      modal.classList.add("open");
+
+      fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+        modalBody.textContent = "";
+        var facts = data.facts || [];
+        if (!facts.length) {
+          var p = document.createElement("p");
+          p.style.color = "var(--muted)";
+          p.textContent = "No structured facts stored for this document yet.";
+          modalBody.appendChild(p);
+          return;
+        }
+        var table = document.createElement("table");
+        table.className = "data-table";
+        var thead = document.createElement("thead");
+        var hrow = document.createElement("tr");
+        ["Policy", "Value", "Condition", "Heading"].forEach(function (col) {
+          var th = document.createElement("th");
+          th.textContent = col;
+          hrow.appendChild(th);
+        });
+        thead.appendChild(hrow);
+        table.appendChild(thead);
+
+        var tbody = document.createElement("tbody");
+        facts.forEach(function (f) {
+          var tr = document.createElement("tr");
+          [f.policy || "-", f.value || "-", f.condition || "-", f.source_heading || "-"].forEach(function (val) {
+            var td = document.createElement("td");
+            td.textContent = val;
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        modalBody.appendChild(table);
+      }).catch(function () {
+        modalBody.textContent = "Could not load structured facts.";
+      });
+    });
+  });
+})();
+</script>
 {% endblock %}

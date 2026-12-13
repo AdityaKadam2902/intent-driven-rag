@@ -1,39 +1,26 @@
 """
-Streaming interface for the query pipeline - what the web layer calls
-so the user sees progress and text as it happens instead of staring at
-a frozen page until the whole answer is ready.
-
-    for event in stream_answer("who approves WFH requests", history):
-        ...
-
-Yields plain dicts, in this order:
-  {"type": "status", "message": "Searching the SOPs..."}   (0..n, progress)
-  {"type": "token",  "text": "Both the Team"}               (0..n, answer text as it is written)
-  {"type": "final",  "intention", "answer", "confidence", "sources", "cache_hit"}
-or, if something unexpected breaks:
-  {"type": "error",  "message": "..."}                      (always the last event)
-
-Rules the consumer can rely on:
-  * `final.answer` is authoritative. Cache hits and direct replies
-    (greetings, "I can't do that" etc.) produce NO token events - the
-    full answer arrives only in `final`. Render `final.answer`.
-  * Exactly one of `final` / `error` ends the stream; the generator
-    never raises, so a streaming HTTP response can't die half-way.
-  * Persist the turn (chat_turns) from `final`, not from the tokens.
+Streaming interface for the query pipeline.
 """
 import logging
+import time
 from typing import Iterator
 
 from app.graph.builder import build_graph
+from app.observability.metrics import record_pipeline_node, record_pipeline_total
 
 logger = logging.getLogger(__name__)
 
 ERROR_MESSAGE = "Something went wrong answering that question. Please try again."
 
 
+def strip_internal_state(state: dict) -> dict:
+    """Removes internal `_cache_*` keys before exposing state at API boundaries."""
+    return {k: v for k, v in state.items() if not k.startswith("_")}
+
+
 def _status_after(node: str, update: dict) -> str | None:
-    """Status line to show once `node` has finished (describes what is
-    happening NEXT). Returns None when nothing meaningful is pending."""
+    if node in ("check_guardrail", "cache_precheck"):
+        return None
     if node == "classify_intention":
         if update.get("intention") in ("informational", "follow_up"):
             return "Searching the SOPs..."
@@ -44,18 +31,31 @@ def _status_after(node: str, update: dict) -> str | None:
         return "Preparing the answer..."
     if node == "rerank":
         return "Writing the answer..."
+    if node == "synthesize":
+        return "Verifying answer against sources..."
+    if node == "verify_answer" and update.get("verification_passed") is False:
+        return "Refining answer for strict accuracy..."
     return None
 
 
-def stream_answer(user_message: str, conversation_history: list[dict] | None = None) -> Iterator[dict]:
+def stream_answer(
+    user_message: str,
+    conversation_history: list[dict] | None = None,
+    user_role: str | None = None,
+) -> Iterator[dict]:
+    t0 = time.perf_counter()
     state: dict = {"user_message": user_message, "stream_tokens": True}
     if conversation_history:
         state["conversation_history"] = conversation_history
+    if user_role:
+        state["user_role"] = user_role
 
     yield {"type": "status", "message": "Understanding your question..."}
 
     final: dict = {}
+    trace_steps: list[dict] = []
     last_status = "Understanding your question..."
+    last_node_ts = t0
     try:
         graph = build_graph()
         for mode, payload in graph.stream(state, stream_mode=["updates", "custom"]):
@@ -64,8 +64,33 @@ def stream_answer(user_message: str, conversation_history: list[dict] | None = N
                     yield {"type": "token", "text": payload["text"]}
             elif mode == "updates":
                 for node, update in payload.items():
+                    now = time.perf_counter()
+                    node_ms = round((now - last_node_ts) * 1000.0, 2)
+                    last_node_ts = now
                     update = update or {}
                     final.update(update)
+
+                    summary: dict = {}
+                    if "intention" in update:
+                        summary["intention"] = update["intention"]
+                    if "cache_hit" in update:
+                        summary["cache_hit"] = bool(update["cache_hit"])
+                        if update.get("cache_layer"):
+                            summary["layer"] = update["cache_layer"]
+                    if "guardrail_blocked" in update and update["guardrail_blocked"]:
+                        summary["blocked"] = update.get("blocked_reason")
+                    if "retrieved_chunks" in update:
+                        summary["chunks"] = len(update["retrieved_chunks"] or [])
+                    if "retrieved_facts" in update:
+                        summary["facts"] = len(update["retrieved_facts"] or [])
+                    if "verification_passed" in update:
+                        summary["verified"] = bool(update["verification_passed"])
+
+                    trace_steps.append(
+                        {"node": node, "elapsed_ms": node_ms, "summary": summary}
+                    )
+                    record_pipeline_node(node, node_ms)
+
                     status = _status_after(node, update)
                     if status and status != last_status:
                         last_status = status
@@ -74,6 +99,8 @@ def stream_answer(user_message: str, conversation_history: list[dict] | None = N
         if not final.get("answer"):
             raise RuntimeError("pipeline finished without an answer")
 
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        record_pipeline_total(latency_ms)
         yield {
             "type": "final",
             "intention": final.get("intention"),
@@ -81,6 +108,10 @@ def stream_answer(user_message: str, conversation_history: list[dict] | None = N
             "confidence": final.get("confidence"),
             "sources": final.get("sources", []),
             "cache_hit": bool(final.get("cache_hit")),
+            "verified": bool(final.get("verification_passed", True)),
+            "blocked_reason": final.get("blocked_reason"),
+            "latency_ms": latency_ms,
+            "trace": trace_steps,
         }
     except Exception:
         logger.exception("stream_answer failed")

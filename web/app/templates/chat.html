@@ -1,257 +1,415 @@
 {% extends "base.html" %}
-{% block title %}{{ assistant.name }} — Meldep AgentPod{% endblock %}
+{% block title %}{{ assistant.name }} - {{ brand_name }}{% endblock %}
 {% block content %}
-
-<div class="d-flex align-items-center justify-content-between mb-3">
-  <h4 class="mb-0"><i class="bi bi-chat-dots"></i> {{ assistant.name }}</h4>
-  <div class="d-flex gap-2">
-    {% if turns %}
-      <form method="post" action="/chat/{{ assistant.id }}/clear" onsubmit="return confirm('Clear this conversation?');">
-        <button type="submit" class="btn btn-sm btn-outline-danger">
-          <i class="bi bi-trash"></i> Clear chat
-        </button>
-      </form>
-    {% endif %}
-    <a href="/" class="btn btn-sm btn-outline-secondary">
-      <i class="bi bi-arrow-left"></i> Dashboard
-    </a>
+<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
+  <div>
+    <h1 style="margin:0;">{{ assistant.name }}</h1>
+    <p style="margin:0.2rem 0 0 0; color:var(--muted);">{{ assistant.description }}</p>
+  </div>
+  <div style="display:flex; gap:0.5rem;">
+    <a href="/documents/{{ assistant.id }}" class="btn btn-sm">Documents</a>
+    <a href="/" class="btn btn-sm">Dashboard</a>
   </div>
 </div>
 
-{% if error %}
-  <div class="alert alert-danger">{{ error }}</div>
-{% endif %}
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
 
-<div class="mb-4" id="chat-log">
+<div id="messages" style="margin-top:1rem;">
   {% if not turns %}
-    <p class="text-muted" id="empty-note">No messages yet — ask a question below to get started.</p>
+    <p id="empty-hint" style="color:var(--muted);">No messages yet. Ask a question about our policies or SOPs below.</p>
   {% endif %}
-
-  {% for turn in turns %}
-    {% if turn.role == "user" %}
-      <div class="d-flex justify-content-end mb-3">
-        <div class="bg-primary text-white rounded p-3" style="max-width: 75%;">
-          {{ turn.content }}
-        </div>
+  {% for t in turns %}
+    {% if t.role == "user" %}
+      <div class="msg-user">
+        <strong>You</strong>
+        <p style="margin:0.25rem 0 0 0;">{{ t.content }}</p>
       </div>
     {% else %}
-      <div class="d-flex justify-content-start mb-3">
-        <div class="bg-white border rounded p-3 shadow-sm" style="max-width: 75%;">
-          <div>{{ turn.content | render_markdown | safe }}</div>
-
-          {% if turn.confidence %}
-            <div class="mt-2">
-              <span class="badge {% if turn.confidence == 'High' %}bg-success{% elif turn.confidence == 'Medium' %}bg-warning text-dark{% else %}bg-danger{% endif %}">
-                Confidence: {{ turn.confidence }}
-              </span>
-              {% if turn.intention %}
-                <span class="badge bg-secondary">{{ turn.intention }}</span>
-              {% endif %}
-            </div>
+      <div class="msg-assistant" data-trace-id="{{ t.trace_id or '' }}">
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <strong>{{ assistant.name }}</strong>
+          {% if t.confidence %}
+            <span class="badge {% if t.confidence == 'High' %}badge-ok{% elif t.confidence == 'Medium' %}badge-warn{% else %}badge-danger{% endif %}">Confidence: {{ t.confidence }}</span>
           {% endif %}
-
-{% if turn.sources %}
-  <div class="mt-2 small text-muted">
-    <strong>Sources:</strong>
-    <ul class="mb-0 ps-3">
-      {% for source in turn.sources %}
-        <li>
-          {% if source is mapping %}
-            {{ source.document_title if source.document_title else "Untitled document" }}
-            {% if source.heading_path %} — {{ source.heading_path }}{% endif %}
-            {% if source.document_version %} <span class="text-muted">(v{{ source.document_version }})</span>{% endif %}
-          {% else %}
-            {{ source }}
+          {% if t.intention %}
+            <span class="badge badge-accent">{{ t.intention }}</span>
           {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  </div>
-{% endif %}
+          {% if t.latency_ms is not none %}
+            <span style="font-size:0.78rem; color:var(--muted);">{{ t.latency_ms }} ms</span>
+          {% endif %}
+        </div>
+        <div class="assistant-body" style="margin-top:0.4rem;">{{ t.content | render_markdown }}</div>
+
+        {% if t.sources %}
+          <div class="msg-meta">
+            <strong>Sources:</strong>
+            {% for s in t.sources %}
+              <div class="source-item" data-cite-idx="{{ loop.index }}">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+                  <span><span class="cite-pill">[{{ loop.index }}]</span> <strong>{{ s.document_title or s }}</strong>{% if s.heading_path %} &rsaquo; {{ s.heading_path }}{% endif %}{% if s.version %} (v{{ s.version }}){% endif %}</span>
+                  <span class="badge badge-ok">Verified Source</span>
+                </div>
+                {% if s.excerpt %}
+                  <div style="margin-top:0.35rem; font-size:0.82rem; color:#475569;">{{ s.excerpt }}</div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        <div class="feedback-bar">
+          <span style="color:var(--muted);">Helpful?</span>
+          <button type="button" class="fb-btn" data-rating="up" title="Accurate and well-cited">&#128077; Yes</button>
+          <button type="button" class="fb-btn" data-rating="down" title="Flag inaccuracy for review">&#128078; Flag</button>
+          <span class="fb-status" style="color:var(--muted); margin-left:0.35rem;"></span>
         </div>
       </div>
     {% endif %}
   {% endfor %}
 </div>
 
-<form id="chat-form" method="post" action="/chat/{{ assistant.id }}" data-stream-url="/chat/{{ assistant.id }}/stream" class="d-flex gap-2">
-  <input
-    id="chat-input"
-    type="text"
-    name="message"
-    class="form-control"
-    placeholder="Ask a question about Meldep SOPs..."
-    required
-    autofocus
-    autocomplete="off"
-  >
-  <button id="chat-send" type="submit" class="btn btn-primary">
-    <i class="bi bi-send"></i> Ask
-  </button>
-</form>
+<div class="card" style="margin-top:1rem;">
+  <form id="chat-form" method="post" action="/chat/{{ assistant.id }}" data-stream-url="/chat/{{ assistant.id }}/stream" data-feedback-url="/chat/{{ assistant.id }}/feedback" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <input id="chat-input" type="text" name="message" placeholder="Ask a policy or SOP question..." required autofocus style="flex:1; min-width:240px; padding:0.55rem 0.75rem; border:1px solid var(--border); border-radius:7px; font-size:0.95rem;">
+    <button id="chat-send" type="submit" class="btn-primary">Ask</button>
+  </form>
 
-{# Live chat. Without JavaScript the form above still works as a normal
-   page-reload POST to /chat/<id> (chat_ask). #}
+  <form method="post" action="/chat/{{ assistant.id }}/clear" style="margin-top:0.6rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <button type="submit" class="btn-sm">Clear chat</button>
+  </form>
+</div>
+
 <script>
 (function () {
   var form = document.getElementById("chat-form");
-  if (!form || !window.fetch || !window.TextDecoder) { return; }   // fall back to the plain form post
-
   var input = document.getElementById("chat-input");
-  var button = document.getElementById("chat-send");
-  var log = document.getElementById("chat-log");
-  var SEND_HTML = button.innerHTML;
+  var sendBtn = document.getElementById("chat-send");
+  var messages = document.getElementById("messages");
+  if (!form || !window.fetch || !window.TextDecoder) return;
+
+  var streamUrl = form.getAttribute("data-stream-url");
+  var feedbackUrl = form.getAttribute("data-feedback-url");
+  var csrfInput = form.querySelector('input[name="csrf_token"]');
+  var csrfToken = csrfInput ? csrfInput.value : "";
+  var assistantName = {{ assistant.name | tojson }};
   var busy = false;
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) { node.className = className; }
-    if (text) { node.textContent = text; }
-    return node;
+  // Interactive click handler for [1] citations -> highlights exact source card in same message
+  messages.addEventListener("click", function (ev) {
+    var pill = ev.target.closest("a.cite-pill[data-cite]");
+    if (pill) {
+      ev.preventDefault();
+      var idx = pill.getAttribute("data-cite");
+      var card = pill.closest(".msg-assistant");
+      if (!card) return;
+      card.querySelectorAll(".source-item").forEach(function (el) { el.classList.remove("highlighted"); });
+      var target = card.querySelector('.source-item[data-cite-idx="' + idx + '"]');
+      if (target) {
+        target.classList.add("highlighted");
+        target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      return;
+    }
+
+    var fbBtn = ev.target.closest("button.fb-btn");
+    if (fbBtn) {
+      var msgBox = fbBtn.closest(".msg-assistant");
+      var rating = fbBtn.getAttribute("data-rating");
+      var traceId = msgBox ? (msgBox.getAttribute("data-trace-id") || "") : "";
+      var bodyEl = msgBox ? msgBox.querySelector(".assistant-body") : null;
+      var statusEl = msgBox ? msgBox.querySelector(".fb-status") : null;
+      var note = "";
+      if (rating === "down") {
+        note = window.prompt("Optional: what was missing or inaccurate?", "") || "";
+      }
+      var fd = new FormData();
+      fd.append("csrf_token", csrfToken);
+      fd.append("rating", rating);
+      fd.append("trace_id", traceId);
+      fd.append("question", msgBox ? (msgBox.getAttribute("data-question") || "") : "");
+      fd.append("answer_preview", bodyEl ? bodyEl.textContent.slice(0, 300) : "");
+      fd.append("note", note);
+
+      fetch(feedbackUrl, { method: "POST", body: fd })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (data.ok) {
+            msgBox.querySelectorAll(".fb-btn").forEach(function (b) { b.classList.remove("active"); });
+            fbBtn.classList.add("active");
+            if (statusEl) statusEl.textContent = rating === "up" ? "Saved helpful rating" : "Flagged for audit review";
+          } else if (statusEl) {
+            statusEl.textContent = data.error || "Could not save";
+          }
+        })
+        .catch(function () {
+          if (statusEl) statusEl.textContent = "Feedback failed";
+        });
+    }
+  });
+
+  function clearEmptyHint() {
+    var hint = document.getElementById("empty-hint");
+    if (hint) hint.remove();
   }
-  function scrollDown() { window.scrollTo(0, document.body.scrollHeight); }
 
   function addUserBubble(text) {
-    var row = el("div", "d-flex justify-content-end mb-3");
-    var bubble = el("div", "bg-primary text-white rounded p-3", text);   // textContent: never HTML
-    bubble.style.maxWidth = "75%";
-    row.appendChild(bubble);
-    log.appendChild(row);
+    clearEmptyHint();
+    var div = document.createElement("div");
+    div.className = "msg-user";
+    var who = document.createElement("strong");
+    who.textContent = "You";
+    var p = document.createElement("p");
+    p.style.margin = "0.25rem 0 0 0";
+    p.textContent = text;
+    div.appendChild(who);
+    div.appendChild(p);
+    messages.appendChild(div);
   }
 
-  function addAssistantBubble() {
-    var row = el("div", "d-flex justify-content-start mb-3");
-    var bubble = el("div", "bg-white border rounded p-3 shadow-sm");
-    bubble.style.maxWidth = "75%";
-    var status = el("div", "text-muted small d-flex align-items-center gap-2");
-    status.appendChild(el("span", "spinner-border spinner-border-sm"));
-    var statusText = el("span", "", "Understanding your question...");
-    status.appendChild(statusText);
-    var body = el("div");
-    body.style.whiteSpace = "pre-wrap";          // plain text while it streams in
-    bubble.appendChild(status);
-    bubble.appendChild(body);
-    row.appendChild(bubble);
-    log.appendChild(row);
-    return { bubble: bubble, status: status, statusText: statusText, body: body };
+  function createAssistantPlaceholder(questionText) {
+    var wrap = document.createElement("div");
+    wrap.className = "msg-assistant";
+    wrap.setAttribute("data-question", questionText);
+    var head = document.createElement("div");
+    head.style.display = "flex";
+    head.style.alignItems = "center";
+    head.style.gap = "0.5rem";
+    head.style.flexWrap = "wrap";
+
+    var who = document.createElement("strong");
+    who.textContent = assistantName;
+    head.appendChild(who);
+
+    var status = document.createElement("span");
+    status.className = "badge badge-accent";
+    status.textContent = "Thinking...";
+
+    var body = document.createElement("div");
+    body.className = "assistant-body";
+    body.style.marginTop = "0.4rem";
+
+    var meta = document.createElement("div");
+    meta.className = "msg-meta";
+
+    var traceBox = document.createElement("div");
+    var fbBox = document.createElement("div");
+
+    wrap.appendChild(head);
+    wrap.appendChild(status);
+    wrap.appendChild(body);
+    wrap.appendChild(meta);
+    wrap.appendChild(traceBox);
+    wrap.appendChild(fbBox);
+    messages.appendChild(wrap);
+    return { wrap: wrap, head: head, status: status, body: body, meta: meta, traceBox: traceBox, fbBox: fbBox };
   }
 
-  function showError(parts, message) {
-    parts.status.remove();
-    parts.body.style.whiteSpace = "";
-    parts.body.appendChild(el("div", "text-danger", message));
+  function renderFeedbackBar(fbBox) {
+    fbBox.className = "feedback-bar";
+    var lbl = document.createElement("span");
+    lbl.style.color = "var(--muted)";
+    lbl.textContent = "Helpful?";
+    var up = document.createElement("button");
+    up.type = "button";
+    up.className = "fb-btn";
+    up.setAttribute("data-rating", "up");
+    up.textContent = "Yes";
+    var down = document.createElement("button");
+    down.type = "button";
+    down.className = "fb-btn";
+    down.setAttribute("data-rating", "down");
+    down.textContent = "Flag";
+    var st = document.createElement("span");
+    st.className = "fb-status";
+    st.style.color = "var(--muted)";
+    fbBox.appendChild(lbl);
+    fbBox.appendChild(up);
+    fbBox.appendChild(down);
+    fbBox.appendChild(st);
   }
 
-  function renderFinal(parts, ev) {
-    parts.status.remove();
-    parts.body.style.whiteSpace = "";
-    // answer_html was produced server-side by the same bleach allow-list
-    // filter used for the saved history, so it is safe to insert.
-    parts.body.innerHTML = ev.answer_html || "";
+  function renderTraceDrawer(traceBox, evt) {
+    if (!evt.trace || !evt.trace.length) return;
+    var details = document.createElement("details");
+    details.className = "trace-drawer";
+    var summary = document.createElement("summary");
+    var cacheTxt = evt.cache_hit ? "Cache HIT" : "Cache MISS";
+    var verTxt = evt.verified ? "Verified" : "Unverified";
+    summary.textContent = "Pipeline Trace (" + evt.latency_ms + " ms | " + cacheTxt + " | " + verTxt + " | trace " + (evt.trace_id || "").slice(0, 8) + ")";
+    details.appendChild(summary);
 
-    if (ev.confidence) {
-      var badges = el("div", "mt-2");
-      var tone = ev.confidence === "High" ? "bg-success"
-               : ev.confidence === "Medium" ? "bg-warning text-dark" : "bg-danger";
-      badges.appendChild(el("span", "badge " + tone, "Confidence: " + ev.confidence));
-      if (ev.intention) {
-        badges.appendChild(document.createTextNode(" "));
-        badges.appendChild(el("span", "badge bg-secondary", ev.intention));
+    var ul = document.createElement("ul");
+    ul.className = "trace-list";
+    evt.trace.forEach(function (step) {
+      var li = document.createElement("li");
+      var parts = [step.node + " (" + step.elapsed_ms + " ms)"];
+      if (step.summary && Object.keys(step.summary).length) {
+        parts.push(JSON.stringify(step.summary));
       }
-      parts.bubble.appendChild(badges);
+      li.textContent = parts.join(" — ");
+      ul.appendChild(li);
+    });
+    details.appendChild(ul);
+    traceBox.appendChild(details);
+  }
+
+  function showError(msg) {
+    var box = document.createElement("div");
+    box.className = "error";
+    box.textContent = msg;
+    messages.appendChild(box);
+  }
+
+  function finish(slot, evt) {
+    slot.status.remove();
+    slot.wrap.setAttribute("data-trace-id", evt.trace_id || "");
+    if (evt.answer_html) {
+      slot.body.innerHTML = evt.answer_html;
+    } else {
+      slot.body.textContent = evt.answer || "";
     }
-    if (ev.sources && ev.sources.length) {
-      var box = el("div", "mt-2 small text-muted");
-      box.appendChild(el("strong", "", "Sources:"));
-      var list = el("ul", "mb-0 ps-3");
-      ev.sources.forEach(function (s) {
-        var text = typeof s === "string" ? s : (s.document_title || "Untitled document");
-        if (s && s.heading_path) { text += " \u2014 " + s.heading_path; }
-        if (s && s.document_version) { text += " (v" + s.document_version + ")"; }
-        list.appendChild(el("li", "", text));
+
+    if (evt.confidence) {
+      var cb = document.createElement("span");
+      cb.className = "badge " + (evt.confidence === "High" ? "badge-ok" : evt.confidence === "Medium" ? "badge-warn" : "badge-danger");
+      cb.textContent = "Confidence: " + evt.confidence;
+      slot.head.appendChild(cb);
+    }
+    if (evt.intention) {
+      var ib = document.createElement("span");
+      ib.className = "badge badge-accent";
+      ib.textContent = evt.intention;
+      slot.head.appendChild(ib);
+    }
+    if (evt.cache_hit) {
+      var ch = document.createElement("span");
+      ch.className = "badge badge-ok";
+      ch.textContent = "Cache Hit";
+      slot.head.appendChild(ch);
+    }
+
+    if (evt.sources && evt.sources.length) {
+      var srcHdr = document.createElement("strong");
+      srcHdr.textContent = "Sources:";
+      slot.meta.appendChild(srcHdr);
+      evt.sources.forEach(function (s, i) {
+        var row = document.createElement("div");
+        row.className = "source-item";
+        row.setAttribute("data-cite-idx", String(i + 1));
+
+        var top = document.createElement("div");
+        top.style.display = "flex";
+        top.style.justifyContent = "space-between";
+        top.style.alignItems = "center";
+
+        var left = document.createElement("span");
+        var pill = document.createElement("span");
+        pill.className = "cite-pill";
+        pill.textContent = "[" + (i + 1) + "]";
+        left.appendChild(pill);
+        var titleTxt = document.createElement("strong");
+        titleTxt.textContent = " " + (s.document_title || s);
+        left.appendChild(titleTxt);
+        if (s.heading_path) {
+          left.appendChild(document.createTextNode(" › " + s.heading_path));
+        }
+        if (s.version) {
+          left.appendChild(document.createTextNode(" (v" + s.version + ")"));
+        }
+
+        var vBadge = document.createElement("span");
+        vBadge.className = evt.verified === false ? "badge badge-warn" : "badge badge-ok";
+        vBadge.textContent = evt.verified === false ? "Check Source" : "Verified Source";
+
+        top.appendChild(left);
+        top.appendChild(vBadge);
+        row.appendChild(top);
+
+        if (s.excerpt) {
+          var ex = document.createElement("div");
+          ex.style.marginTop = "0.35rem";
+          ex.style.fontSize = "0.82rem";
+          ex.style.color = "#475569";
+          ex.textContent = s.excerpt;
+          row.appendChild(ex);
+        }
+        slot.meta.appendChild(row);
       });
-      box.appendChild(list);
-      parts.bubble.appendChild(box);
     }
+
+    renderTraceDrawer(slot.traceBox, evt);
+    renderFeedbackBar(slot.fbBox);
   }
 
-  async function ask(message) {
-    var parts = addAssistantBubble();
-    var streamed = "";
-    var finished = false;
-    try {
-      var response = await fetch(form.dataset.streamUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ message: message }),
-        credentials: "same-origin"
-      });
-      var type = response.headers.get("Content-Type") || "";
-      if (response.redirected) { window.location.reload(); return; }          // session expired -> login
-      if (type.indexOf("text/event-stream") === -1) {
-        var detail = "";
-        try { detail = (await response.json()).error; } catch (e) {}
-        showError(parts, detail || "Could not reach the assistant. Please try again.");
-        return;
-      }
-
-      var reader = response.body.getReader();
-      var decoder = new TextDecoder();
-      var buffer = "";
-      while (true) {
-        var chunk = await reader.read();
-        if (chunk.done) { break; }
-        buffer += decoder.decode(chunk.value, { stream: true });
-        var frames = buffer.split("\n\n");
-        buffer = frames.pop();                                                // keep any partial frame
-        frames.forEach(function (frame) {
-          if (frame.indexOf("data: ") !== 0) { return; }
-          var ev = JSON.parse(frame.slice(6));
-          if (ev.type === "status") {
-            parts.statusText.textContent = ev.message;
-          } else if (ev.type === "token") {
-            streamed += ev.text;
-            parts.body.textContent = streamed;
-            scrollDown();
-          } else if (ev.type === "final") {
-            renderFinal(parts, ev); finished = true; scrollDown();
-          } else if (ev.type === "error") {
-            showError(parts, ev.message); finished = true;
-          }
-        });
-      }
-      if (!finished) { showError(parts, "The connection ended before the answer was complete. Please try again."); }
-    } catch (e) {
-      showError(parts, "Network problem \u2014 please try again.");
-    }
-  }
-
-  form.addEventListener("submit", async function (e) {
-    e.preventDefault();
-    if (busy) { return; }                         // one question at a time
-    var message = input.value.trim();
-    if (!message) { return; }
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (busy) return;
+    var question = input.value.trim();
+    if (!question) return;
 
     busy = true;
-    input.readOnly = true;
-    button.disabled = true;
-    button.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Thinking...';
-    var note = document.getElementById("empty-note");
-    if (note) { note.remove(); }
-    addUserBubble(message);
+    sendBtn.disabled = true;
     input.value = "";
-    scrollDown();
-    try {
-      await ask(message);
-    } finally {
-      busy = false;
-      input.readOnly = false;
-      button.disabled = false;
-      button.innerHTML = SEND_HTML;
-      input.focus();
-    }
+    addUserBubble(question);
+    var slot = createAssistantPlaceholder(question);
+    var streamedText = "";
+
+    var body = new FormData();
+    body.append("message", question);
+    if (csrfToken) body.append("csrf_token", csrfToken);
+
+    fetch(streamUrl, { method: "POST", body: body })
+      .then(function (resp) {
+        if (!resp.ok) {
+          return resp.json().catch(function () { return {}; }).then(function (err) {
+            throw new Error(err.error || ("Request failed (" + resp.status + ")"));
+          });
+        }
+        var reader = resp.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = "";
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) return;
+            buffer += decoder.decode(chunk.value, { stream: true });
+            var sep;
+            while ((sep = buffer.indexOf("\n\n")) !== -1) {
+              var block = buffer.slice(0, sep);
+              buffer = buffer.slice(sep + 2);
+              block.split("\n").forEach(function (line) {
+                if (line.indexOf("data: ") !== 0) return;
+                var evt = JSON.parse(line.slice(6));
+                if (evt.type === "status") {
+                  slot.status.textContent = evt.message;
+                } else if (evt.type === "token") {
+                  if (!streamedText) slot.status.textContent = "Writing answer...";
+                  streamedText += evt.text;
+                  slot.body.textContent = streamedText;
+                } else if (evt.type === "final") {
+                  finish(slot, evt);
+                } else if (evt.type === "error") {
+                  slot.wrap.remove();
+                  showError(evt.message);
+                }
+              });
+            }
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .catch(function (err) {
+        slot.wrap.remove();
+        showError(err.message || "Something went wrong answering that question.");
+      })
+      .finally(function () {
+        busy = false;
+        sendBtn.disabled = false;
+        input.focus();
+      });
   });
 })();
 </script>
-
 {% endblock %}

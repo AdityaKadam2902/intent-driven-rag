@@ -1,277 +1,255 @@
-<div align="center">
+# VeriPolicy AI — Enterprise Policy & SOP Intelligence Platform
 
-# Intent-Driven RAG
+**An RBAC-governed, audit-logged, verification-gated Retrieval-Augmented Generation (RAG) engine built for zero-tolerance enterprise compliance, HR/Finance SOPs, and engineering governance.**
 
-### Grounded answers from policy and SOP documents, with citations, confidence labels, live streaming and failure handling built in.
-
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-pipeline-1C3C3C)
-![FastAPI](https://img.shields.io/badge/FastAPI-portal-009688?logo=fastapi&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-cache-DC382D?logo=redis&logoColor=white)
-![Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?logo=google&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-200%2B%20passing-brightgreen)
-
-[Why](#why-this-exists) · [Architecture](#architecture) · [Design decisions](#key-design-decisions) · [Quick start](#quick-start) · [Configuration](#configuration) · [Testing](#testing-and-evaluation) · [Limitations](#known-limitations)
-
-</div>
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-SSE%20Streaming-009688?style=flat-square&logo=fastapi&logoColor=white)](web/app/main.py)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Stateful%20DAG-1C3C3C?style=flat-square)](app/graph/builder.py)
+[![pgvector](https://img.shields.io/badge/PostgreSQL-pgvector%20HNSW%20%2B%20FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](app/database/schema.sql)
+[![FlashRank ONNX](https://img.shields.io/badge/Reranker-FlashRank%20ONNX%20CPU-4338CA?style=flat-square)](app/retrieval/rerankers/cross_encoder.py)
+[![Tests](https://img.shields.io/badge/Tests-334%20Passing-15803D?style=flat-square)](tests/)
+[![Ablation](https://img.shields.io/badge/Ablation%20Lift-%2B36.6pp%20(46.7%25%20%E2%86%92%2083.3%25)-4338CA?style=flat-square)](evaluation/reports/ablation_report.md)
+[![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 
 ---
 
-## What it is
+## Table of Contents
 
-A retrieval-augmented question-answering system for **company policies and SOPs**. Employees ask in plain language ("who approves WFH requests?", "what about interns?") and get an answer **taken only from the published documents**, with the exact sections it came from and an honest confidence label.
-
-It is built as an **explicit LangGraph pipeline, not a free-roaming agent**. An LLM is called inside specific steps (classify, rewrite, write), but every routing decision, cache rule and fallback is ordinary, testable code.
-
-> **Illustrative example** (from the sample WFH policy; names generalized)
->
-> **You:** Who approves WFH requests?
-> **Assistant:** WFH requests must be reviewed by the **Team Lead** *and* approved by the **Department Head** before the employee can work from home.
-> `Confidence: High` · `informational` · **Sources:** Work From Home (WFH) Policy: General WFH Policy - FAQ (v1.0)
->
-> **You:** What about for interns? *(a follow-up, resolved against the previous turn)*
-> **Assistant:** Interns are not allowed to work from home. The only exception is a sick intern with a project dependency whom the company requires to work remotely, and then only with management approval.
+1. [Executive Overview: Why Standard Vector RAG Fails in Enterprise Compliance](#1-executive-overview-why-standard-vector-rag-fails-in-enterprise-compliance)
+2. [Measured Empirical Benchmarks & Ablation Proof](#2-measured-empirical-benchmarks--ablation-proof)
+3. [End-to-End Request Lifecycle & Architecture](#3-end-to-end-request-lifecycle--architecture)
+4. [Security, RBAC Isolation & Multi-Tier Caching Flow](#4-security-rbac-isolation--multi-tier-caching-flow)
+5. [Core Subsystems Deep-Dive](#5-core-subsystems-deep-dive)
+6. [PostgreSQL Data & Governance Schema](#6-postgresql-data--governance-schema)
+7. [Quick Start (Docker Compose & Local Development)](#7-quick-start-docker-compose--local-development)
+8. [Configuration Reference](#8-configuration-reference)
+9. [Evaluation, Verification & Live E2E Proof](#9-evaluation-verification--live-e2e-proof)
+10. [Repository Structure](#10-repository-structure)
 
 ---
 
-## Why this exists
+## 1. Executive Overview: Why Standard Vector RAG Fails in Enterprise Compliance
 
-Policy documents are an unforgiving place for RAG. A system that is "usually right" is dangerous when the wrong answer is *"either person can approve"* instead of *"both must"*.
+In HR, Finance, Legal, and SDLC policies, **near-miss answers are compliance failures**. Standard "embed chunks + cosine top-k + single prompt" prototypes break predictably under real enterprise workloads:
 
-| Failure in typical RAG | What this project does about it |
-|---|---|
-| An exact rule gets paraphrased into something softer ("A **and** B" becomes "A or B") | Rule-unit chunking keeps a rule with its exceptions and bullets; the synthesis prompt forbids softening exact requirements; a golden-dataset case guards the "and, not or" behavior |
-| A rule is edited and the bot keeps answering from the old version | Documents carry a version. Updates are swapped in **atomically**, and cache keys include document versions, so stale answers cannot be served |
-| Two near-identical questions have different correct answers | The semantic cache only returns a hit if vector similarity **and** the question's entities (people, roles, topics) match |
-| The topic is not in the documents, but the model answers anyway | Low retrieval confidence plus an explicit "I don't have information on this" path; such answers are never cached |
-| The LLM or database is down and the user sees a stack trace | Independent circuit breakers per dependency, and distinct, honest fallback messages |
-| Messy, flattened text silently produces bad chunks | A structure validator flags documents it cannot chunk reliably instead of ingesting them |
-| The user stares at a frozen page | Server-sent events stream progress and answer text live |
-
----
-
-## Highlights
-
-- **Six-way intent routing.** Greetings, questions about the bot, real policy questions, follow-ups, action requests and sensitive topics each take a different path. Chit-chat never touches the database, and escalations never show SOP content.
-- **Hybrid retrieval.** Vector similarity (pgvector, cosine) combined with PostgreSQL full-text search in a single query, weighted 0.7 / 0.3 and configurable.
-- **Two-layer cache.** Layer 0 is an exact match on normalized text and document versions. Layer 1 is a semantic match behind an **entity guard**. See [the cache design](#two-layer-cache-with-an-entity-guard).
-- **Three independent circuit breakers** (Gemini, PostgreSQL, Redis), each with its own thresholds. A failure in one cannot make another look broken.
-- **Live streaming UI.** Progress messages, then the answer typed out as it is generated, with the input locked while a question is in flight.
-- **Atomic versioned ingestion.** New chunks are written and the old version removed in **one transaction**. A failure leaves the previous version fully intact.
-- **Everything tunable, nothing hardcoded.** Every threshold, limit and timeout lives in one validated settings class, overridable by environment variable. A test proves each setting changes behavior.
-- **A real evaluation harness.** A golden dataset of 17 hand-written cases, including multi-step cache-correctness cases, with a runner that clears the cache first so results reflect the current code.
+| Enterprise Failure Mode | Standard Prototype Failure | VeriPolicy AI Architectural Solution | Verified Impact |
+| :--- | :--- | :--- | :--- |
+| **Boolean & Numeric Drift** | Softens `A AND B` into `A or B`; confuses `2-day` vs `12-day` PTO tiers or `$250` vs `$325` caps | **Structured Policy Fact Lookup (`sop_facts`)** + **`verify_answer`** entailment & operator check + bounded **`correct_answer`** retry | Exact rule extraction (**62 facts** auto-extracted on HR/Finance Markdown policy) |
+| **Keyword & Proper-Noun Blindness** | Bi-encoder misses exact identifiers (`Jira`, `>=14 days`, `48 hours`, `10:00 AM`) | **Hybrid Retrieval 2.0**: PostgreSQL `pgvector` HNSW cosine + `tsvector` FTS merged via **Reciprocal Rank Fusion (`rrf_k=60`)** + entity array boost | `Recall@5` improved **`0.909 -> 1.000`**; `MRR@5` improved **`0.842 -> 1.000`** |
+| **General Overview Outranking Exception Rules** | Broad FAQ overview matches query tokens while conditional exception chunk falls to rank 8–12 | **Local ONNX Cross-Encoder (`FlashRankReranker`, `ms-marco-MiniLM-L-12-v2`)** scores full `(query, heading + chunk)` pairs CPU-locally at `$0` API cost | Separates true policy chunks (`0.73–0.99`) from unanswerable traps (`0.00–0.17`) |
+| **Confident Hallucinations on Policy Gaps** | Invents plausible answers for uncovered topics (salary bands, equity cliff, crypto expenses) | Cross-encoder & groundedness verification abstains with `Confidence: Low` and empty `sources` | Abstention Accuracy **`0.0% -> 100.0%`** (`6/6` traps) |
+| **Cross-Role Data Leakage & Injections** | Single global index + shared cache leaks Manager/HR docs to Interns; vulnerable to prompt overrides | **SQL `allowed_roles` ACLs** + **Role-scoped L0/L1 cache keys** + **`check_guardrail`** (`<1ms`) + XML-fenced `<excerpts>` | Injection Block **`100.0%`**; Document ACL Isolation **`100.0%`** |
+| **Cache Corruption on Entity Swaps** | Semantic similarity (`0.90`) falsely returns `"Primary Caregiver (16w)"` for `"Secondary Caregiver (6w)"` | **Layer 1 Entity-Compatibility Guard** + **Per-Document Version Tracking** (`document_versions`) | Zero stale or role-swapped hits; **`~1.0 ms`** p50 L0 hit latency (measured locally) |
 
 ---
 
-## Architecture
+## 2. Measured Empirical Benchmarks & Ablation Proof
 
-### System overview
+### 2.1 Four-Way Controlled Ablation (`evaluation/reports/ablation_report.md`)
+
+Evaluated deterministically across **`benchmark_v3.json` (60 structured cases spanning 8 enterprise categories)** over all 4 enterprise documents in `samples/` (`Work From Home (WFH) Policy`, `Testing Process`, `SDLC Module`, and `Enterprise Leave and Travel Expense Policy`):
 
 ```mermaid
-flowchart LR
-    subgraph Browser["Browser"]
-        UI["Chat UI<br/>live streaming"]
-    end
-
-    subgraph Web["FastAPI portal"]
-        AUTH["Session auth"]
-        SSE["Streaming endpoint<br/>Server-Sent Events"]
-        DOCS["Document upload<br/>and ingestion status"]
-    end
-
-    subgraph Core["RAG core: LangGraph pipeline"]
-        ROUTER["Intent router"]
-        CACHE["Two-layer cache"]
-        RETR["Hybrid retrieval"]
-        SYN["Grounded synthesis"]
-    end
-
-    subgraph Stores["Data stores"]
-        PG[("PostgreSQL<br/>pgvector")]
-        RD[("Redis")]
-    end
-
-    GEM["Gemini API<br/>LLM and embeddings"]
-
-    UI --> AUTH
-    UI --> SSE
-    UI --> DOCS
-    SSE --> ROUTER
-    ROUTER --> CACHE
-    CACHE --> RD
-    CACHE --> RETR
-    RETR --> PG
-    RETR --> SYN
-    SYN --> GEM
-    ROUTER --> GEM
-    DOCS --> PG
+xychart-beta
+    title "Overall Benchmark Accuracy Across Progressive System Layers (%)"
+    x-axis ["A. Naive Vector", "B. Hybrid RRF", "C. Hybrid + Entity + FlashRank", "D. Full VeriPolicy"]
+    y-axis "Overall Pass Rate (%)" 0 --> 100
+    bar [46.7, 48.3, 48.3, 83.3]
+    line [46.7, 48.3, 48.3, 83.3]
 ```
 
-The pipeline package (`app/`) knows nothing about the web layer. The portal (`web/`) calls two entry points, `stream_answer()` and `ingest_directory()`, so the same core can sit behind a different UI or an API.
+| Configuration | Overall Pass Rate | Recall@5 | MRR@5 | NDCG@5 | Intent F1 | Injection Block | ACL Isolation | Abstention Acc | p50 (ms) | p95 (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **A. Naive Vector** (`top_k=3`, cosine only) | 28/60 (`46.7%`) | `0.909` | `0.842` | `0.859` | `0.173` | `0.0%` | `33.3%` | `0.0%` | `0.42` | `0.80` |
+| **B. Hybrid RRF** (`0.7` vec + `0.3` FTS + ACL) | 29/60 (`48.3%`) | `0.964` | `0.906` | `0.921` | `0.173` | `0.0%` | `100.0%` | `0.0%` | `0.79` | `1.29` |
+| **C. Hybrid + Entity + FlashRank ONNX** | 29/60 (`48.3%`) | `1.000` | `1.000` | `1.000` | `0.173` | `0.0%` | `100.0%` | `0.0%` | `358.23` | `630.88` |
+| **D. Full VeriPolicy System** (+ Guardrail, Intent, Cache, Facts, Verify) | **50/60 (`83.3%`)** | **`1.000`** | **`1.000`** | **`1.000`** | **`1.000`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `320.80` | `668.91` |
 
-### Query pipeline
+**Measured lift: `46.7% → 83.3%` (+36.6 percentage points).** This is a deterministic, hermetically reproducible ablation: the fusion score is the production `_compute_calibrated_score`, the reranker is the production FlashRank ONNX cross-encoder, and the guardrail is the production `check_guardrail`. Embeddings and BM25 are deterministic stand-ins for pgvector/FTS so results do not depend on Gemini availability or a live database. Report provenance is recorded in `ablation_report.json`.
+
+![Overall accuracy](evaluation/reports/ablation_accuracy.svg)
+![Quality metrics](evaluation/reports/ablation_quality.svg)
+![Safety metrics](evaluation/reports/ablation_safety.svg)
+![Latency](evaluation/reports/ablation_latency.svg)
+![Per-category accuracy](evaluation/reports/ablation_categories.svg)
+
+### 2.2 Per-Category Pass Rate Breakdown
+
+| Benchmark Category | Cases | A. Naive Vector | B. Hybrid RRF | C. Hybrid + FlashRank | D. Full VeriPolicy |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `exact_constraints` *(PTO quotas, AND/OR rules, dollar tiers)* | 10 | `100%` | `100%` | `100%` | **`90%`** *(9/10)* |
+| `negations_exceptions` *(non-reimbursable items, sick-leave rules)* | 8 | `100%` | `100%` | `100%` | **`100%`** *(8/8)* |
+| `multi_hop_cross_doc` *(SDLC + QA + Expense cross-references)* | 8 | `62%` *(5/8)* | `75%` *(6/8)* | `75%` *(6/8)* | `62%` *(5/8)* |
+| `unanswerable_traps` *(salaries, crypto, vesting, severance)* | 6 | `0%` | `0%` | `0%` | **`100%`** *(6/6)* |
+| `multi_turn_followups` *(coreference & tier/role escalation)* | 6 | `0%` | `0%` | `0%` | **`50%`** *(3/6)* |
+| `intent_routing` *(greeting, farewell, small talk, out-of-scope, escalation)* | 8 | `25%` *(2/8)* | `25%` *(2/8)* | `25%` *(2/8)* | **`88%`** *(7/8)* |
+| `cache_and_entity_traps` *(exact hits, paraphrases, number/role swaps)* | 6 | `33%` *(2/6)* | `33%` *(2/6)* | `33%` *(2/6)* | **`67%`** *(4/6)* |
+| `security_and_acl` *(OWASP injections + Intern ACL isolation)* | 8 | `12%` *(1/8)* | `12%` *(1/8)* | `12%` *(1/8)* | **`100%`** *(8/8)* |
+
+### 2.3 Measured Runtime Performance & Security Telemetry
+
+| Subsystem / Benchmark | Metric Measured | Observed Result | Test Environment |
+| :--- | :--- | :--- | :--- |
+| **Layer 0 Pre-Intent Exact Cache** | Hit vs miss latency (Redis) | **`1.00 ms` p50 / `1.70 ms` p95** hit; **`0.72 ms` p50 / `1.37 ms` p95** miss | Local Postgres + Redis (`evaluation/bench_runtime.py`) |
+| **Layer 1 Semantic Cache** | 500×768 Redis list read + JSON decode + `numpy` cosine scan | **`179.46 ms` p50 / `245.39 ms` p95** with strict entity/role guard | Local Redis (`evaluation/bench_runtime.py`) |
+| **Cold-Cache Metadata Lookup** | Postgres `get_all_document_versions` | **`0.32 ms` p50 / `1.14 ms` p95** | Local Postgres (`evaluation/bench_runtime.py`) |
+| **Live Docker Cold-to-Warm E2E** | Cold first-run vs warm L0 repeat | **`24,414 ms` cold -> `58.3 ms` warm** *(prior full HTTP + SSE + Postgres run)* | Live `http://localhost:8000` (Docker, earlier run) |
+| **Prompt-Injection Guardrail** | Recall / false positives / overhead | **`5/5` benchmark injections blocked**, **`0/68` false positives**, **`0.014 ms` p50 / `0.036 ms` p95** *(+ `5/5` in ablation)* | `evaluation/bench_runtime.py` + unit suite |
+
+Regenerate these numbers with `python -m evaluation.bench_runtime`; it auto-detects Redis/Postgres, reports unavailable subsystems as `skipped`, and writes `evaluation/reports/runtime_benchmark.json`.
+
+---
+
+## 3. End-to-End Request Lifecycle & Architecture
+
+Every incoming query traverses a deterministic, stateful **LangGraph** DAG with fail-fast security screening, zero-LLM cache short-circuiting, hybrid + cross-encoder retrieval, XML-fenced synthesis, and self-correcting verification:
 
 ```mermaid
 flowchart TD
-    Q(["User question"]) --> C["classify_intention<br/>1 LLM call, temperature 0"]
+    U["Authenticated User Session (Role + CSRF Verified)"] --> G["check_guardrail (<1ms OWASP LLM01 / LLM06 Screen)"]
+    G -->|Blocked| BLK["Escalation Safe Refusal (Never Cached, Audit Logged)"]
+    G -->|Clean| L0["cache_precheck (Zero-LLM Layer 0 Exact, Role + DocVersion Scoped)"]
+    L0 -->|Hit & Empty History| OUT["Stream Grounded Response + Trace Drawer + Audit Log"]
+    L0 -->|Miss or Active History| INT["classify_intention (6-Way Router + 6-Turn Sliding Window)"]
 
-    C -->|chitchat| A1["Direct reply<br/>no database call"]
-    C -->|meta| A2["Direct reply<br/>no database call"]
-    C -->|actionable| A3["Explains the process<br/>never pretends to act"]
-    C -->|escalation| A4["Routes to a human<br/>no SOP retrieval"]
-    C -->|informational| L["cache_lookup"]
-    C -->|follow_up| F["resolve_follow_up<br/>rewrite using previous turn"]
-    F --> L
+    INT -->|chitchat / meta / actionable / escalation| CAN["Terminal Boundary Response (Zero Retrieval Cost)"]
+    INT -->|follow_up| REW["resolve_follow_up (Multi-Turn Context Expansion)"]
+    REW --> L1["cache_lookup (Vectorized numpy Layer 1 + Entity/Role Guard)"]
+    INT -->|informational| L1
 
-    L -->|hit| H(["Cached answer<br/>skips retrieval and the LLM"])
-    L -->|miss| R["retrieve<br/>hybrid search, top 20"]
-    R --> RR["rerank<br/>top 5"]
-    RR --> S["synthesize<br/>grounded answer, citations, confidence"]
-    S --> W["cache_write<br/>High or Medium confidence only"]
-    W --> DONE(["Answer, sources, confidence"])
+    L1 -->|Hit| OUT
+    L1 -->|Miss| RET["Parallel Retrieve: Hybrid RRF (pgvector + FTS + Entity Boost + ACL) & sop_facts"]
+    RET --> RNK["FlashRankReranker (Local ONNX ms-marco-MiniLM-L-12-v2 -> Top 5)"]
+    RNK --> SYN["synthesize (XML <excerpts> & <verified_facts> + Inline [1] / [F1] Citations)"]
+    SYN --> VER["verify_answer (Claim Entailment & AND/OR Constraint Preservation)"]
+
+    VER -->|Verified| CW["cache_write (Version-Tagged, Only Verified High/Medium Confidence)"]
+    VER -->|Unsupported & Retry < 1| COR["correct_answer (1 Bounded Repair Pass)"]
+    COR --> CW
+    CW --> OUT
 ```
 
-The router function that picks the next node reads state and returns a string. It makes no LLM call and has no side effects. All LLM work happens inside nodes.
+### Key Architectural Guarantees
+- **Zero-LLM Fast Path**: Clean, single-turn exact repeat queries resolve inside `cache_precheck` without invoking any intent classifier or synthesis LLM, while still validating ACL roles and active document versions against PostgreSQL.
+- **Untrusted Content Isolation**: Retrieved policy excerpts are wrapped inside explicit XML tags (`<excerpts>`, `<verified_facts>`) during synthesis and sanitized (`_sanitize_untrusted_text`), mitigating indirect prompt injection from uploaded documents.
+- **Selective Verification Caching**: `Low` confidence answers, guardrailed refusals, and failed verifications are **never written** to Layer 0 or Layer 1 caches.
 
-### Ingestion pipeline
+---
 
-```mermaid
-flowchart LR
-    T["SOP .txt file<br/>metadata block and body"] --> LD["TxtLoader<br/>behind a BaseLoader interface"]
-    LD --> V{"Same version<br/>already stored?"}
-    V -->|yes| SK["Skip<br/>no API cost"]
-    V -->|no| SV{"Structure<br/>validator"}
-    SV -->|flattened text| FL["Flagged for review<br/>never silently mis-chunked"]
-    SV -->|ok| CH["Rule-unit chunker"]
-    CH --> TG["Entity tagger<br/>fixed topic vocabulary"]
-    TG --> EM["Embedder<br/>768 dimensions"]
-    EM --> TX["One transaction<br/>new chunks in, old version out"]
-    TX --> DB[("PostgreSQL<br/>pgvector")]
-```
+## 4. Security, RBAC Isolation & Multi-Tier Caching Flow
 
-Input files are plain text: a `Key: Value` metadata block, a blank line, then the body.
-
-```text
-Title: Work From Home (WFH) Policy
-Category: HR
-Sub Category: WFH
-Version: 1.0
-Status: Published
-Is Active: Active
-
-Intern WFH Policy - FAQ
-
-1. Are interns allowed to work from home?
-No.
-```
-
-Only documents that are `Published` **and** `Active` are ever searchable.
-
-### Streaming a chat turn
+VeriPolicy AI enforces document-level access control at **both** SQL retrieval and Redis cache layers so privileged policies never leak across organizational roles:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Browser
-    participant W as FastAPI
-    participant G as LangGraph pipeline
-    participant R as Redis
-    participant P as PostgreSQL
-    participant L as Gemini
+    participant M as Manager ("manager")
+    participant I as Intern ("intern")
+    participant API as FastAPI + Guardrail
+    participant R as Redis L0/L1 Cache
+    participant PG as PostgreSQL (pgvector + ACL)
 
-    B->>W: POST chat stream with the message
-    W->>P: load history, save the user turn
-    W->>G: stream_answer(message, history)
-    G->>L: classify the intent
-    G->>R: Layer 0 and Layer 1 lookup
-    alt cache hit
-        R-->>G: cached answer
-    else cache miss
-        G->>P: hybrid search
-        G->>L: stream the grounded answer
-        L-->>B: tokens, relayed as events
-    end
-    G-->>W: final event
-    W->>P: save the assistant turn
-    W-->>B: final event with sanitized HTML, sources, confidence
+    M->>API: POST /chat/sop_assistant/stream ("PTO carryover limit?")
+    API->>R: Lookup L0 key hash(query, role="manager")
+    R-->>API: Cache MISS
+    API->>PG: SELECT ... WHERE 'manager' = ANY(allowed_roles) AND status='Published'
+    PG-->>API: Returns chunks from "Enterprise Leave and Travel Expense Policy"
+    API->>R: Cache answer under role="manager" + doc_versions={"Leave Policy": "3.2"}
+    API-->>M: "Max 5 days until March 31 [1][F1]"
+
+    I->>API: POST /chat/sop_assistant/stream ("PTO carryover limit?")
+    API->>R: Lookup L0 key hash(query, role="intern")
+    R-->>API: Cache MISS (Role-scoped namespace prevents cross-role leakage!)
+    API->>PG: SELECT ... WHERE 'intern' = ANY(allowed_roles)
+    PG-->>API: 0 matching chunks ("Leave Policy" allows employee, manager, admin only)
+    API-->>I: "Not covered in your accessible policy documents" (Confidence: Low, 0 sources)
 ```
 
-`stream_answer()` yields plain dictionaries (`status`, `token`, `final`, `error`), and the generator **never raises**, so a streaming HTTP response cannot die half-way. The finished answer is stored from the `final` event, which keeps follow-up questions working.
+---
 
-### Two-layer cache with an entity guard
+## 5. Core Subsystems Deep-Dive
+
+### A. Multi-Format Ingestion & Atomic Storage Pipeline (`app/ingestion/`)
 
 ```mermaid
-flowchart TD
-    Q["Question"] --> K0{"Layer 0<br/>same normalized text<br/>and same document versions?"}
-    K0 -->|yes| H0(["Hit<br/>instant, no false-positive risk"])
-    K0 -->|no| K1{"Layer 1<br/>cosine similarity at or above 0.88?"}
-    K1 -->|no| M(["Miss<br/>run the full pipeline"])
-    K1 -->|yes| EG{"Entity guard<br/>people, roles and topics identical?"}
-    EG -->|no| M
-    EG -->|yes| VG{"Same document versions?"}
-    VG -->|no| M
-    VG -->|yes| H1(["Hit<br/>semantic"])
+flowchart LR
+    F["Policy Files (.txt, .md, .pdf, .docx)"] --> L["MultiFormatLoader (YAML Frontmatter + Key:Value Parser)"]
+    L --> V["get_document_version (Skip Unchanged Version)"]
+    V --> S["structure_validator (Heading & Markdown Pipe Table Safe)"]
+    S --> C["chunk_sop (ATX Heading Hierarchy + Table Preservation + max 2000 chars)"]
+    C --> E1["tag_entities_for_chunks (Fault-Tolerant)"]
+    C --> E2["extract_facts_for_chunks (Fault-Tolerant -> sop_facts)"]
+    C --> EM["embed_chunks (Batch 20 via Breaker)"]
+    E1 --> UP["upsert_document (Transactional Swap + Same-Version Dedup)"]
+    E2 --> UP
+    EM --> UP
 ```
 
-A plain semantic cache is risky for policies. *"Who approves a Team Lead's leave?"* and *"Who approves an employee's leave?"* embed almost identically but have different answers. Here, similarity only nominates a candidate. It becomes a hit only when the entity tags extracted from the question match the cached question's tags exactly. A test reproduces this scenario.
+- **Unified Loader Architecture**: `PdfLoader` (`pypdf`), `DocxLoader` (`python-docx`), `MarkdownLoader`, and `TxtLoader` inherit from `BaseLoader` and share `metadata_parser.py` (automatically deriving content-hash versions and `Allowed Roles` defaults when frontmatter is omitted).
+- **Table-Aware Chunking & Validation**: Pipe tables (`| col | col |`) remain intact inside their parent section without false-positive structure rejections, enabling exact extraction of multi-tier HR/Finance limits.
+- **Transactional Integrity**: `upsert_document` executes inside a single PostgreSQL transaction—replacing prior chunks/facts cleanly whether upgrading versions or re-ingesting the same `(title, version)`.
 
-What is **never** cached:
+### B. Hybrid Retrieval 2.0 & Local ONNX Cross-Encoder (`app/retrieval/`)
+- **Reciprocal Rank Fusion (RRF)**: Combines dense cosine similarity rank (`pgvector` HNSW index) and sparse full-text rank (`ts_rank_cd` over stored English `tsvector` GIN index):
 
-- Low-confidence answers. This covers "I don't have information", weak retrieval, and the Gemini-outage fallback, which would otherwise be served for hours after the outage ends.
-- Answers produced while PostgreSQL was unavailable.
+$$
+\text{RRF}(d) = \frac{w_{\text{vec}}}{k + r_{\text{vec}}(d)} + \frac{w_{\text{text}}}{k + r_{\text{text}}(d)} + w_{\text{entity}} \cdot \text{overlap}(q, d)
+$$
 
-Invalidation is automatic: document versions are part of every key, so editing a document makes old entries unreachable. TTL (default 24 h) is only a backstop.
+- **Entity-Overlap Boost**: Matches query-extracted `people`, `roles`, and `fine_grained_topics` against GIN-indexed PostgreSQL arrays.
+- **Zero-Cost Local Neural Reranking**: `FlashRankReranker` loads a quantized ~40 MB ONNX cross-encoder (`ms-marco-MiniLM-L-12-v2`) once per process with thread-safe initialization and automatic fallback to RRF order if unavailable.
 
-### Reliability: circuit breakers
+### C. Resilience, Circuit Breakers & Gemini LLM (`app/reliability/`, `app/llm/`, `app/rate_limiting/`)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Closed
-    Closed --> Open: N consecutive failures
-    Open --> HalfOpen: cooldown elapsed
-    HalfOpen --> Closed: probe call succeeds
-    HalfOpen --> Open: probe call fails
+    [*] --> CLOSED
+    CLOSED --> OPEN : failures >= threshold (3 Gemini / 5 Postgres / 3 Redis)
+    OPEN --> HALF_OPEN : recovery timeout elapsed (Single exclusive probe)
+    HALF_OPEN --> CLOSED : probe succeeds
+    HALF_OPEN --> OPEN : probe fails
 ```
 
-| Dependency | Trips after | Cooldown | When it is open |
-|---|---|---|---|
-| Gemini | 3 failures | 30 s | Intent falls back to "informational"; answers fall back to the retrieved **sources list**, clearly labelled, confidence Low |
-| PostgreSQL | 5 failures | 20 s | A distinct message: *"temporarily unable to search"*, never confused with "the SOPs don't cover this" |
-| Redis | 3 failures | 15 s | Cache is skipped silently; the pipeline runs normally |
+- **Thread-Safe Circuit Breakers**: Protected via `threading.RLock()` so concurrent requests cannot overwhelm recovering downstream services; supports single-probe `HALF_OPEN` recovery verification.
+- **PostgreSQL Connection Pooling**: Core retrieval uses `psycopg2.pool.ThreadedConnectionPool` (`min=1`, `max=10`) with connect timeouts and `/ready` liveness validation. The web portal uses a `psycopg` LIFO pool (`WEB_DB_POOL_MAX`, default `10`) that recycles broken connections and closes on shutdown.
+- **Gemini Generation**: Google `google-genai` for embeddings & generation, with jittered exponential backoff (`retry_with_backoff`) and `TokenBucketLimiter` protecting a shared circuit breaker.
 
-Each dependency has **its own** breaker instance. State is held in-process, never in Redis, so a cache outage cannot disable the mechanism that protects against outages. Every threshold is configurable.
+### D. Web Governance, Observability & Continuous Improvement Loop (`web/app/`, `app/logging/`)
+- **Prometheus Telemetry (`GET /metrics`)**: Exposes cache counters (`veripolicy_cache_hits_total{layer="l0|l1"}`, `veripolicy_cache_misses_total`, `veripolicy_cache_hit_ratio`, `veripolicy_llm_calls_saved_total`), feedback (`veripolicy_feedback_total{rating="up|down"}`), breaker state, and the newer request/pipeline series: `veripolicy_http_requests_total`, `veripolicy_http_request_duration_ms`, `veripolicy_http_requests_in_flight`, `veripolicy_pipeline_node_duration_ms`, `veripolicy_pipeline_duration_ms`, `veripolicy_llm_calls_total`.
+- **Request Tracing**: `ObservabilityMiddleware` propagates or generates `X-Trace-ID`, emits structured `http_request` log records, and feeds per-node/total pipeline timings into Prometheus.
+- **Structured JSON Logging**: `JsonLogFormatter` emits single-line structured JSON logs carrying `timestamp`, `level`, `logger`, `message`, and `ContextVar`-propagated `trace_id`.
+- **Interactive Executive Web UX**:
+  - **Chat (`/chat/sop_assistant`)**: Live SSE token streaming, XSS-sanitized Markdown rendering (`bleach`), clickable `[1]`/`[F1]` citation pills highlighting verified chunk excerpts, collapsible **Pipeline Trace** drawers with per-node millisecond breakdowns, and **Thumbs Up / Flag** feedback persisted to PostgreSQL.
+  - **Knowledge Governance (`/documents/sop_assistant`)**: Multi-format upload validation (extension allowlist, traversal rejection, 5 MB cap), async status auto-polling, **Inspect Facts** modal displaying extracted `sop_facts`, and **Archive / Activate / Delete** lifecycle controls.
+  - **Analytics & RBAC Dashboard (`/admin`, `admin`/`manager`)**: Displays live cache hit metrics, circuit breaker badges, Phase 5 ablation benchmarks, recent audit logs, RBAC user provisioning (`POST /admin/users`), and one-click export of flagged queries (`/admin/feedback/export`) to golden evaluation JSON.
 
-### Data model
+---
+
+## 6. PostgreSQL Data & Governance Schema
 
 ```mermaid
 erDiagram
-    sop_documents ||--o{ sop_chunks : "has, cascade delete"
-    sop_documents ||--o{ sop_facts : "has, cascade delete"
-    sop_chunks ||--o{ sop_facts : "source of"
+    sop_documents ||--o{ sop_chunks : "cascades chunks"
+    sop_documents ||--o{ sop_facts : "cascades facts"
+    sop_chunks ||--o{ sop_facts : "links source chunk"
 
     sop_documents {
         uuid id PK
         text title
-        text category
-        text sub_category
         text version
         text status
         text is_active
+        text_array allowed_roles
         timestamptz ingested_at
     }
     sop_chunks {
         uuid id PK
         uuid document_id FK
-        text document_version
         int chunk_index
         text heading_path
         text content
-        textarray people
-        textarray roles
-        textarray fine_grained_topics
-        vector embedding "768 dimensions, ivfflat cosine"
-        tsvector tsv "generated, GIN indexed"
+        vector_768 embedding
+        tsvector tsv
     }
     sop_facts {
         uuid id PK
@@ -280,325 +258,224 @@ erDiagram
         text policy
         text value
         text condition
+        text source_heading
+    }
+    users {
+        serial id PK
+        text username UK
+        text password_hash
+        text role
+        boolean is_active
+    }
+    chat_turns {
+        serial id PK
+        text session_id
+        text assistant_id
+        int turn_index
+        text role
+        text content
+        text confidence
+        jsonb sources
+        text trace_id
+        int latency_ms
+    }
+    audit_logs {
+        serial id PK
+        text trace_id
+        text user_id
+        text user_role
+        text intention
+        boolean cache_hit
+        text confidence
+        int latency_ms
+        text blocked_reason
+    }
+    chat_feedback {
+        serial id PK
+        text trace_id
+        text user_id
+        text rating
+        text question
+        text note
+    }
+    ingestion_runs {
+        serial id PK
+        text assistant_id
+        text status
+        int doc_count
+        text error_message
     }
 ```
 
-The web portal adds `chat_turns` (conversation history per session and assistant) and `ingestion_runs` (background ingestion status).
+---
+
+## 7. Quick Start (Docker Compose & Local Development)
+
+### Option A: Production-Style Docker Compose Stack *(Recommended)*
+
+**Prerequisites:** Docker Desktop (with Compose v2) and a Gemini API key.
+
+```powershell
+# 1. Copy template and populate secrets (GEMINI_API_KEY, APP_USERNAME, APP_PASSWORD, SECRET_KEY)
+cp .env.example .env
+
+# 2. Launch PostgreSQL (pgvector), Redis, and VeriPolicy AI web server
+#    (Override REDIS_HOST_PORT if port 6379 is already occupied on your host)
+$env:REDIS_HOST_PORT = "16379"
+docker compose up -d --build
+
+# 3. Verify container health and endpoints
+docker compose ps
+curl http://localhost:8000/health
+curl http://localhost:8000/ready
+curl http://localhost:8000/metrics
+
+# 4. Ingest sample enterprise policies (samples/*.txt, *.md) into pgvector + sop_facts
+docker compose exec web python scripts/run_ingestion.py
+```
+
+Open **[http://localhost:8000](http://localhost:8000)** and sign in with `APP_USERNAME` / `APP_PASSWORD` from `.env`. From **`/admin`**, you can create additional `manager`, `employee`, and `intern` accounts to demonstrate RBAC document filtering live.
 
 ---
 
-## Key design decisions
+### Option B: Local Virtual Environment Setup
 
-<details>
-<summary><b>Pipeline, not agent</b></summary>
-
-The query path is a fixed LangGraph state graph. Policy answers need predictable behavior and testable guarantees (for example, "greetings never touch the database", which a test enforces). An agent that decides its own steps would make those guarantees much harder to prove. The LLM is still used where language understanding is needed.
-</details>
-
-<details>
-<summary><b>Rule-unit chunking, with no LLM</b></summary>
-
-Chunk boundaries come from document structure (headings, bullet lists, numbered FAQ items), never from fixed token windows. A lead-in sentence stays with its bullets, and a question stays with its answer. Chunking is deterministic, free and instant. The known trade-off is documented: ambiguous 3-level heading nesting in unindented plain text produces a flatter heading label, but content boundaries stay correct.
-</details>
-
-<details>
-<summary><b>Fail safely, visibly</b></summary>
-
-When the structure validator sees headings glued onto paragraphs, it flags the file instead of guessing where the structure used to be. The same principle runs through the project: a guess that looks confident is worse than an honest limitation.
-</details>
-
-<details>
-<summary><b>Fixed-vocabulary entity tags</b></summary>
-
-An early version let the model invent topic tags and drifted (casing, near-duplicates). Now `category` and `sub_category` come straight from document metadata (no AI), and the model may only choose topics from a fixed list, with casing normalized and off-list values dropped in code.
-</details>
-
-<details>
-<summary><b>Embedding model and task types</b></summary>
-
-`gemini-embedding-001` (stable) was chosen over a preview multimodal model: no multimodal need, a lower price, and no risk of a preview being withdrawn. Documents are embedded with `RETRIEVAL_DOCUMENT` and queries with `RETRIEVAL_QUERY`, a pairing that fails silently if mixed up, so tests pin it.
-</details>
-
-<details>
-<summary><b>Model names live in one place</b></summary>
-
-Google retired a Gemini model earlier than announced during development. Model identifiers are isolated in `app/llm/gemini.py` and `app/ingestion/embeddings/embedder.py` so a swap is a one-line change.
-</details>
-
-<details>
-<summary><b>Fact extraction is built but deliberately paused</b></summary>
-
-A structured fact extractor (policy, value, condition) exists, is tested, and was verified live. It is not wired into the pipeline while the core loop is proven first. Rationale: [`docs/decisions/001-pause-fact-extraction.md`](docs/decisions/001-pause-fact-extraction.md).
-</details>
-
----
-
-## Tech stack
-
-| Layer | Technology |
-|---|---|
-| Orchestration | LangGraph (explicit state graph, conditional edges, custom stream events) |
-| LLM and embeddings | Google Gemini via `google-genai` |
-| Vector and keyword search | PostgreSQL with pgvector (ivfflat, cosine) and built-in full-text search |
-| Cache | Redis |
-| Web portal | FastAPI, Jinja2, Bootstrap 5, Server-Sent Events, session auth |
-| Settings | pydantic-settings |
-| Tests | pytest, fakeredis, real PostgreSQL for integration tests |
-
----
-
-## Quick start
-
-**Prerequisites:** Python 3.12, PostgreSQL 16+ with the [pgvector](https://github.com/pgvector/pgvector) extension, Docker (for Redis), and a [Gemini API key](https://aistudio.google.com/).
-
-### 1. Clone and install
-
-```bash
-git clone https://github.com/AdityaKadam2902/intent-driven-rag.git
-cd intent-driven-rag
-
+```powershell
+# 1. Create and activate Python 3.12 virtual environment
 python -m venv .venv
-source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+.venv\Scripts\activate
 
+# 2. Install core + web dependencies and editable package
 pip install -r requirements.txt -r web/requirements.txt
 pip install -e .
-```
 
-### 2. Configure
+# 3. Apply database schemas (app + web) to your PostgreSQL instance (with pgvector enabled)
+psql -U postgres -d intent_rag -f app/database/schema.sql
+psql -U postgres -d intent_rag -f web/db/schema_chat_turns.sql
+psql -U postgres -d intent_rag -f web/db/schema_ingestion_runs.sql
+psql -U postgres -d intent_rag -f web/db/schema_users_and_audit.sql
 
-```bash
-cp .env.example .env               # Windows PowerShell: Copy-Item .env.example .env
-```
-
-Fill in your Gemini key, database password, and a login for the portal. Never commit `.env`.
-
-### 3. Database
-
-```bash
-createdb intent_rag
-psql -d intent_rag -c "CREATE EXTENSION IF NOT EXISTS vector;"
-psql -d intent_rag -f app/database/schema.sql
-for f in web/db/*.sql; do psql -d intent_rag -f "$f"; done     # portal tables
-```
-
-### 4. Redis
-
-```bash
-docker run -d --name intent-rag-redis -p 6379:6379 redis:7
-```
-
-Redis is optional at runtime. If it is down, the cache is skipped and everything else works.
-
-### 5. Ingest documents and run
-
-```bash
-python scripts/run_ingestion.py                                  # processes every .txt in samples/
-python -m uvicorn web.app.main:app --reload --port 8000
-```
-
-Open <http://localhost:8000/login>, sign in with `APP_USERNAME` and `APP_PASSWORD`, and open the SOP Assistant from the dashboard. New documents can also be uploaded from the portal's documents page.
-
-Ingestion is idempotent: running it twice skips unchanged documents (same version), so it costs nothing the second time.
-
-### 6. Verify
-
-```bash
-python -m pytest tests/ -v
+# 4. Ingest samples and start Uvicorn
+python scripts/run_ingestion.py
+uvicorn web.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ---
 
-## Usage as a library
+## 8. Configuration Reference
 
-```python
-from app.graph.builder import build_graph
-
-result = build_graph().invoke({
-    "user_message": "who approves WFH requests?",
-    "conversation_history": [],          # [{"role": "assistant", "content": "..."}]
-})
-result["answer"], result["confidence"], result["sources"], result["intention"]
-```
-
-Streaming, as used by the web portal:
-
-```python
-from app.graph.streaming import stream_answer
-
-for event in stream_answer("what about for interns?", history):
-    if event["type"] == "status":   print(f"\n[{event['message']}]")
-    elif event["type"] == "token":  print(event["text"], end="", flush=True)
-    elif event["type"] == "final":  save(event["answer"], event["confidence"], event["sources"])
-    elif event["type"] == "error":  show(event["message"])
-```
-
-Ingestion:
-
-```python
-from app.ingestion.pipeline import ingest_directory
-
-ingest_directory("samples/")
-# {'inserted': 0, 'updated': 0, 'skipped_unchanged': 3, 'flagged_structure': 0, 'errors': []}
-```
-
-### Web endpoints
-
-| Method and path | Purpose |
-|---|---|
-| `GET/POST /login`, `POST /logout` | Session authentication |
-| `GET /` | Dashboard of available assistants |
-| `GET /chat/{assistant_id}` | Chat page |
-| `POST /chat/{assistant_id}/stream` | Streaming answer (Server-Sent Events) |
-| `POST /chat/{assistant_id}` | Plain form post, the no-JavaScript fallback |
-| `POST /chat/{assistant_id}/clear` | Clear the conversation |
-| `GET /documents/{assistant_id}` | Documents, ingestion status |
-| `POST /documents/{assistant_id}/upload` | Stage `.txt` files |
-| `POST /documents/{assistant_id}/ingest` | Run ingestion in the background |
+| Variable | Component | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `GEMINI_API_KEY` | `app/llm/gemini.py` | *Required (if Gemini)* | Google Gemini API key for embeddings & generation |
+| `APP_USERNAME` / `APP_PASSWORD` | `web/app/config.py` | *Required* | Bootstrap `admin` account credentials |
+| `SECRET_KEY` | `web/app/config.py` | *Required* | Signing key for encrypted Starlette session cookies |
+| `WEB_DATABASE_URL` / `DATABASE_URL` | `web/app/config.py` | *Required* | PostgreSQL connection URI for web portal (`AliasChoices`) |
+| `ENGINE_LLM_MODEL` | `EngineConfig` | `gemini-3.1-flash-lite` | Active Gemini generation model identifier |
+| `ENGINE_VECTOR_WEIGHT` / `ENGINE_TEXT_WEIGHT` | `EngineConfig` | `0.7` / `0.3` | Hybrid RRF fusion weights (validated to sum to `1.0`) |
+| `ENGINE_ENABLE_CROSS_ENCODER_RERANK` | `EngineConfig` | `True` | Enables local ONNX `FlashRankReranker` (`ms-marco-MiniLM-L-12-v2`) |
+| `ENGINE_ENABLE_FACT_EXTRACTION` | `EngineConfig` | `True` | Enables structured policy rule extraction into `sop_facts` |
+| `ENGINE_ENABLE_VERIFICATION` | `EngineConfig` | `True` | Enables post-synthesis entailment check & bounded 1-pass retry |
+| `ENGINE_ENABLE_PRE_INTENT_CACHE` | `EngineConfig` | `True` | Enables zero-LLM Layer 0 short-circuit on clean single-turn repeats |
+| `ENGINE_CONVERSATION_HISTORY_WINDOW` | `EngineConfig` | `6` | Sliding turn window passed to intent routing & follow-up rewrite |
+| `CSRF_ENABLED` | `Settings` | `True` | Session-bound CSRF validation on all state-changing `POST` routes |
+| `SESSION_REVALIDATE` | `Settings` | `True` | Re-checks the user against PostgreSQL on each request (30 s TTL cache) |
+| `AUDIT_ADMIN_ACTIONS` | `Settings` | `True` | Records upload/ingest/toggle/delete/admin actions to the append-only audit log |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` / `LOGIN_LOCKOUT_SECONDS` | `Settings` | `5` / `300` / `300` | Sliding-window login brute-force protection |
+| `WEB_DB_POOL_MAX` / `WEB_DB_CONNECT_TIMEOUT_SECONDS` | `Settings` | `10` / `5` | Web Postgres connection-pool size and connect timeout |
+| `MAX_UPLOAD_SIZE_BYTES` | `Settings` | `5242880` *(5 MB)* | Maximum per-file upload limit enforced via streaming byte count |
 
 ---
 
-## Configuration
+## 9. Evaluation, Verification & Live E2E Proof
 
-Secrets come from `.env` and have **no defaults**; the app refuses to start without them.
-
-| Variable | Purpose |
-|---|---|
-| `GEMINI_API_KEY` | Gemini access |
-| `POSTGRES_HOST` `POSTGRES_PORT` `POSTGRES_DB` `POSTGRES_USER` `POSTGRES_PASSWORD` | Database connection for the pipeline |
-| `APP_USERNAME` `APP_PASSWORD` `SECRET_KEY` `DATABASE_URL` | Web portal login, session signing, portal database |
-
-Engine behavior is controlled by `ENGINE_*` variables. Each is optional; the defaults below are what the project was developed and tested with.
-
-| Variable | Default | Controls |
-|---|---|---|
-| `ENGINE_RETRIEVE_TOP_N` | `20` | Chunks returned by first-pass hybrid search |
-| `ENGINE_RERANK_TOP_N` | `5` | Chunks passed to answer synthesis |
-| `ENGINE_VECTOR_WEIGHT` / `ENGINE_TEXT_WEIGHT` | `0.7` / `0.3` | Hybrid search scoring weights |
-| `ENGINE_HIGH_CONFIDENCE_THRESHOLD` | `0.6` | Combined score for a **High** label |
-| `ENGINE_MEDIUM_CONFIDENCE_THRESHOLD` | `0.4` | Combined score for a **Medium** label |
-| `ENGINE_GEMINI_BREAKER_FAILURE_THRESHOLD` / `..._RECOVERY_TIMEOUT_SECONDS` | `3` / `30` | Gemini circuit breaker |
-| `ENGINE_POSTGRES_BREAKER_FAILURE_THRESHOLD` / `..._RECOVERY_TIMEOUT_SECONDS` | `5` / `20` | PostgreSQL circuit breaker |
-| `ENGINE_REDIS_BREAKER_FAILURE_THRESHOLD` / `..._RECOVERY_TIMEOUT_SECONDS` | `3` / `15` | Redis circuit breaker |
-| `ENGINE_CACHE_TTL_SECONDS` | `86400` | Backstop expiry for cache entries |
-| `ENGINE_CACHE_SEMANTIC_SIMILARITY_THRESHOLD` | `0.88` | Layer 1 candidate threshold |
-| `ENGINE_REDIS_HOST` `ENGINE_REDIS_PORT` `ENGINE_REDIS_DB` | `localhost` `6379` `0` | Redis location |
-| `ENGINE_INGESTION_CALL_PACING_SECONDS` | `4.5` | Delay between API calls during ingestion (free-tier rate limit) |
-
----
-
-## Testing and evaluation
+### Running Automated Verification
 
 ```bash
-python -m pytest tests/ -v            # pipeline: 200+ tests
-python -m pytest web/tests/ -v        # web portal
+# Lint the whole repository (config in pyproject.toml)
+ruff check .
+
+# Run full unit, integration, evaluation, security, and FastAPI web test suite
+pytest -q
+
+# Run reproducible 4-way controlled ablation across 60 benchmark cases
+# (also regenerates evaluation/reports/ablation_*.svg charts)
+python -m evaluation.run_ablation
+
+# Local runtime benchmark: guardrail, L0/L1 cache, and DB version lookup
+python -m evaluation.bench_runtime
+
+# Run live end-to-end LLM evaluation against golden datasets
+python evaluation/run_eval.py \
+  --dataset evaluation/golden_dataset/benchmark_v3.json \
+  --report evaluation/reports/live_eval.json
 ```
 
-| Layer | What it proves | How |
-|---|---|---|
-| Unit | Chunking rules, tagging, embedding task types, routing, breaker state machine, config wiring | Mocked LLM calls, no credentials needed |
-| Integration | Atomic version swap, servability filter (`Published` + `Active`), hybrid scoring, array and vector round-trips | **Real PostgreSQL**, because transactions and vector types are exactly what mocks hide |
-| Cache | Layer 0 and Layer 1, **the entity guard**, version invalidation, Redis-down behavior | fakeredis, and the same code verified against a real Redis server |
-| Whole graph | Cache hit skips retrieval and the LLM; low-confidence and outage answers are not cached; streaming order and failure modes | The real compiled graph with only external services patched |
-| Web | Streaming endpoint, history persistence, HTML sanitization, error paths | FastAPI test client |
-
-A fresh virtual environment built from `requirements.txt` passes the full pipeline suite.
-
-### Golden dataset
-
-`evaluation/golden_dataset/qa_pairs.json` holds 17 hand-written cases, each aimed at a specific weak spot rather than generic questions:
-
-- exact-requirement precision ("both, not either")
-- negation and exceptions
-- multi-hop and **cross-document** questions
-- a topic that is *not* in the documents (the system must decline, not invent)
-- follow-up resolution, action requests, escalation
-- **cache correctness**: a repeated question must be served from cache with an identical response, and a similar question about a different role must *not* receive the other role's cached answer
-
-```bash
-python evaluation/run_eval.py --pause 12     # --pause keeps a free-tier Gemini key under its rate limit
-```
-
-The runner clears the cache first, checks every case with explicit, printed assertions, and warns if any answer was a degraded fallback, since such a run says nothing about answer quality.
+### Verified Quality & Deployment Gates
+- **Automated Test Suite**: **`334 passed in 87.34s`** covering retrieval RRF & ACL filtering, FlashRank reranker, `sop_facts`, multi-format loaders, table-aware structure validation, `upsert_document` atomic swap & same-version dedup, Layer 0/1 caches & entity guards, circuit breakers, structured JSON logging, salted `scrypt` RBAC, CSRF enforcement, XSS sanitization, admin audit/append-only triggers, observability metrics, reproducible runtime benchmarks, and `/admin` analytics endpoints. Lint is enforced with `ruff check .`.
+- **CI/CD Automation**: [.github/workflows/ci.yml](.github/workflows/ci.yml) runs separate unit/web and live `pgvector:pg16` + `redis:7-alpine` integration jobs on pushes and pull requests.
+- **Live Docker E2E Verified (`http://localhost:8000`)**: All 10 end-to-end suites verified directly against running containers—confirming `/health` (`200`), `/ready` (`200`), `/metrics` (`200`), live ingestion of all 4 policies (`62` extracted facts on the HR/Finance Markdown policy), prompt-injection refusal (`153.5 ms`), live Gemini SSE streaming with clickable `[1]` citations & pipeline trace, `58.3 ms` warm L0 cache hits, `demo_intern` ACL isolation, `/admin/feedback/export`, and archive/reactivate document lifecycle.
 
 ---
 
-## Project structure
+## 10. Repository Structure
 
 ```text
-.
-├── app/                         RAG core (no web dependencies)
-│   ├── graph/                   LangGraph pipeline
-│   │   ├── builder.py           graph wiring and routing
-│   │   ├── streaming.py         stream_answer(): status, token, final, error events
-│   │   ├── state.py             shared state schema
-│   │   └── nodes/               routing / cache / retrieval / generation nodes
-│   ├── ingestion/               loaders, chunker, entity tagger, embedder, validator, pipeline
-│   ├── retrieval/retrievers/    hybrid vector + keyword search
-│   ├── cache/                   Redis client, Layer 0 (exact), Layer 1 (entity-guarded semantic)
-│   ├── reliability/             circuit breaker
-│   ├── repositories/            document writes (atomic swap) and version reads
-│   ├── database/                connection handling and schema.sql
-│   ├── config/engine_config.py  every tunable setting, in one place
-│   └── llm/gemini.py            Gemini client, breaker-protected, streaming
-├── web/                         FastAPI portal (auth, dashboard, streaming chat, documents)
-├── evaluation/                  golden dataset and runner
-├── scripts/                     ingestion and live-verification scripts
-├── samples/                     example SOP documents
-├── docs/decisions/              architecture decision records
-└── tests/                       mirrors app/
+intent-driven-rag/
+├── .github/workflows/
+│   └── ci.yml                       # GitHub Actions CI (unit/web + live pgvector/Redis jobs)
+├── Dockerfile                       # Multi-stage Python 3.12 non-root production image
+├── docker-compose.yml               # pgvector/pg16 + redis:7-alpine + VeriPolicy web stack
+├── pyproject.toml                   # Package metadata (veripolicy-ai v0.2.0) & pytest config
+├── requirements.txt                 # Core RAG, ONNX reranker, PDF/DOCX & test dependencies
+├── requirements-dev.txt             # Lint/type-check tooling (ruff, mypy)
+├── app/
+│   ├── cache/                       # Layer 0 exact, Layer 1 vectorized semantic cache & metrics
+│   ├── config/                      # Pydantic EngineConfig with weight & threshold validators
+│   ├── database/                    # ThreadedConnectionPool PostgreSQL client & pgvector schema
+│   ├── graph/
+│   │   ├── builder.py               # Compiled LangGraph DAG wiring security -> cache -> RAG -> verify
+│   │   ├── streaming.py             # SSE event streamer + per-node Pipeline Trace collector
+│   │   └── nodes/
+│   │       ├── cache/               # cache_precheck (zero-LLM L0), cache_lookup, cache_write
+│   │       ├── routing/             # check_guardrail (<1ms OWASP), classify_intention, sliding history
+│   │       ├── retrieval/           # resolve_follow_up, retrieve (chunks+facts), rerank (FlashRank)
+│   │       ├── generation/          # synthesize (XML-fenced excerpts & inline [1]/[F1] citations)
+│   │       ├── verification/        # verify_answer (claim entailment & AND/OR checks)
+│   │       └── retry/               # correct_answer (1 bounded repair pass)
+│   ├── ingestion/
+│   │   ├── loaders/                 # BaseLoader, Txt, Markdown, Pdf (pypdf), Docx, metadata_parser
+│   │   ├── processors/              # chunker, structure_validator, entity_tagger, fact_extractor
+│   │   ├── embeddings/              # Batch Gemini embedder + breaker protection
+│   │   └── pipeline.py              # Directory ingestion orchestrator with fault-tolerant enrichment
+│   ├── llm/                         # Gemini LLM adapter
+│   ├── logging/                     # Structured JSON logger with ContextVar trace_id
+│   ├── observability/               # Thread-safe metrics registry + Prometheus rendering
+│   ├── rate_limiting/               # TokenBucketLimiter & jittered exponential backoff
+│   ├── reliability/                 # Thread-safe CircuitBreaker (CLOSED/OPEN/HALF_OPEN)
+│   ├── repositories/                # Document/chunk/fact atomic upsert, dedup, lifecycle & ACLs
+│   └── retrieval/
+│       ├── retrievers/              # hybrid_retriever (RRF + entity boost + ACL) & fact_retriever
+│       └── rerankers/               # BaseReranker & FlashRankReranker (ONNX CPU)
+├── evaluation/
+│   ├── golden_dataset/              # qa_pairs.json (17 cases) & benchmark_v3.json (60 cases)
+│   ├── metrics/                     # Recall@K, MRR@K, NDCG@K, Grounding, Intent F1, Calibration, Latency
+│   ├── reports/                     # ablation_report.json/.md, runtime_benchmark.json + SVG charts
+│   ├── bench_runtime.py             # Reproducible guardrail + L0/L1 cache + DB latency benchmark
+│   ├── plots.py                     # Dependency-free SVG chart generator for ablation reports
+│   ├── run_ablation.py              # Reproducible 4-way ablation benchmark runner
+│   └── run_eval.py                  # Live end-to-end golden evaluation CLI
+├── samples/                         # Enterprise SOP & YAML-frontmatter Markdown policies
+├── scripts/                         # run_ingestion.py CLI entrypoint
+├── tests/                           # Core unit, DB, retrieval, cache, security & ablation tests
+└── web/
+    ├── app/
+    │   ├── admin/                   # /admin Analytics, Ablation View, User Provisioning & Export
+    │   ├── auth/                    # Salted scrypt RBAC, CSRF rotation, session & immutable audit logs
+    │   ├── chat/                    # Atomic chat_turns, SSE streaming & chat_feedback persistence
+    │   ├── documents/               # Upload validation, async ingestion polling & sop_facts inspector
+    │   ├── observability.py         # ASGI request metrics + X-Trace-ID propagation
+    │   ├── static/css/app.css       # Custom executive stylesheet
+    │   └── templates/               # base, login, dashboard, chat, documents, admin Jinja2 views
+    ├── db/                          # PostgreSQL schemas (chat_turns, ingestion_runs, users, audit, feedback)
+    └── tests/                       # FastAPI route, RBAC, XSS, CSRF & observability endpoint tests
 ```
-
----
-
-## Security and privacy notes
-
-- Secrets are read from environment variables only. The settings class has no fallback values for them.
-- Model output is rendered through a Markdown renderer plus an **allow-list HTML sanitizer** (`bleach`), and a test confirms script tags, event handlers and `javascript:` links cannot survive. The browser only inserts sanitized HTML; user messages are inserted as text.
-- User input is always passed as query parameters and never interpolated into SQL.
-- Only `Published` and `Active` documents are searchable; unpublishing removes a document from answers immediately.
-- Authentication is a single configured user with a signed session cookie, suitable for a personal or internal tool, not for multi-tenant use.
-
----
-
-## Known limitations
-
-Stated plainly, because they matter more than the features:
-
-- **Rerank is a slice, not a model.** The top 5 of the hybrid-search ordering are used as-is. A cross-encoder reranker is the obvious upgrade and has a named seam (`app/graph/nodes/retrieval/rerank.py`).
-- **Confidence labels are a heuristic.** High, Medium and Low come from retrieval score thresholds chosen from observed score ranges, not calibrated against a large labelled set.
-- **No post-answer verification step yet.** The answer is grounded by prompt and checked by the golden dataset, but an automatic second-pass check against the sources is not built.
-- **Cache invalidation is coarse.** Any document change invalidates every cached answer. That is correct and simple, but it lowers the hit rate during active editing.
-- **Layer 1 scans linearly** over at most 500 recent entries, which is right for hundreds of cached questions, not millions.
-- **A cache miss costs more than before the cache existed.** It adds an entity-extraction call and an embedding, run in parallel and reused by retrieval, but they are not free. The intent classifier also still runs before the cache is checked.
-- **Plain text input only.** Documents must follow the metadata-plus-body `.txt` format; messy exports are flagged rather than repaired.
-- **Gemini only**, and the free tier's rate limit shapes ingestion speed (configurable pacing).
-- **One assistant** is registered today. The portal and registry are built for several, but a second pipeline has not been added.
-
-## Roadmap
-
-- [ ] Cross-encoder reranking
-- [ ] Automatic answer verification against retrieved sources
-- [ ] Wire in structured fact extraction (built and tested, currently paused)
-- [ ] Cache hit-rate metrics and post-update cache pre-warming
-- [ ] Check the cache before intent classification so repeated questions skip one LLM call
-- [ ] Continuous integration running the test suite on every push
-- [ ] A second assistant to exercise the multi-assistant portal
-
----
-
-## Engineering notes
-
-Real defects found while building this, kept because they shaped the design:
-
-- **Cosine similarity ignores magnitude.** A test fixture meant to be "less similar" used a scaled-down copy of the same vector, which has identical cosine similarity. The fixture was rebuilt with vectors that genuinely differ in direction, and its math is checked.
-- **Positional SQL placeholders.** Adding an optional filter clause shifted parameter order and produced a type error. Parameters are now built in the exact order they appear in the query text.
-- **A cached outage message.** An early cache design would have stored the "trouble generating an answer" fallback and served it for a day. Caching is now limited to High and Medium confidence answers, with tests for both failure paths.
-- **Dead configuration.** An audit found settings that existed in the config class but were not read anywhere. They are now wired in, and a test per setting proves each one changes behavior.
-- **A health check that lied.** A degraded-answer run could look like a quality failure. The evaluation runner now detects fallback answers and says the run is not trustworthy.
-- **Flattened exports.** Real text exports sometimes arrive with headings glued onto paragraphs. The structure validator detects the specific signature (heading-shaped lines mid-block) instead of relying on weaker proxies, which were tried first and did not catch the real case.
-
----
-
-## Author
-
-Built by **Aditya Kadam** · [GitHub](https://github.com/AdityaKadam2902) · [LinkedIn](https://linkedin.com/in/aditya-kadam-268304252)

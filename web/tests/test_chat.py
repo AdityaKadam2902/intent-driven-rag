@@ -1,5 +1,6 @@
 import pytest
 
+from web.app.assistants import registry
 import web.app.chat.routes as chat_routes
 
 
@@ -37,19 +38,52 @@ class _FakeHistoryStore:
             }
         )
 
-
     def clear_history(self, session_id, assistant_id):
         self.turns.pop(self._key(session_id, assistant_id), None)
+
+
+class _FakeGraph:
+    def __init__(self, store_calls: list):
+        self.calls = store_calls
+
+    def invoke(self, payload):
+        self.calls.append(payload)
+        return {
+            "answer": "Onboarding takes 3 days with HR and your Team Lead.",
+            "confidence": "High",
+            "sources": [
+                {
+                    "document_title": "Onboarding SOP",
+                    "document_version": "1.0",
+                    "heading_path": "Overview",
+                }
+            ],
+            "intention": "informational",
+        }
 
 
 @pytest.fixture
 def fake_store(monkeypatch):
     store = _FakeHistoryStore()
+    store.graph_calls = []
     monkeypatch.setattr(chat_routes, "get_conversation_history", store.get_conversation_history)
     monkeypatch.setattr(chat_routes, "get_display_turns", store.get_display_turns)
     monkeypatch.setattr(chat_routes, "append_user_turn", store.append_user_turn)
     monkeypatch.setattr(chat_routes, "append_assistant_turn", store.append_assistant_turn)
     monkeypatch.setattr(chat_routes, "clear_history", store.clear_history)
+
+    monkeypatch.setitem(
+        registry.ASSISTANT_REGISTRY,
+        "sop_assistant",
+        registry.AssistantConfig(
+            id="sop_assistant",
+            name="Policy & SOP Assistant",
+            description="test",
+            build_graph=lambda: _FakeGraph(store.graph_calls),
+            ingest_directory=lambda d: None,
+            list_documents=lambda user_role=None: [],
+        ),
+    )
     return store
 
 
@@ -77,7 +111,7 @@ def test_ask_question_appends_turns_and_renders_answer(logged_in_client, fake_st
     )
     assert resp.status_code == 200
     assert "What is the onboarding process?" in resp.text
-    assert resp.status_code == 200
+    assert "Onboarding takes 3 days" in resp.text
     assert "Confidence:" in resp.text
     assert "Sources:" in resp.text
 
@@ -89,6 +123,11 @@ def test_conversation_history_passed_to_second_call(logged_in_client, fake_store
     key = list(fake_store.turns.keys())[0]
     roles = [t["role"] for t in fake_store.turns[key]]
     assert roles == ["user", "assistant", "user", "assistant"]
+    assert fake_store.graph_calls[0]["conversation_history"] == []
+    assert [t["role"] for t in fake_store.graph_calls[1]["conversation_history"]] == [
+        "user",
+        "assistant",
+    ]
 
 
 def test_clear_chat_removes_history(logged_in_client, fake_store):
@@ -106,8 +145,6 @@ def test_clear_chat_removes_history(logged_in_client, fake_store):
 
 
 def test_graph_failure_shows_error_without_crashing(logged_in_client, fake_store, monkeypatch):
-    from web.app.assistants import registry
-
     def boom():
         class _Boom:
             def invoke(self, payload):
@@ -119,14 +156,15 @@ def test_graph_failure_shows_error_without_crashing(logged_in_client, fake_store
         "sop_assistant",
         registry.AssistantConfig(
             id="sop_assistant",
-            name="SOP Assistant",
+            name="Policy & SOP Assistant",
             description="test",
             build_graph=boom,
             ingest_directory=lambda d: None,
-            list_documents=lambda: [],
+            list_documents=lambda user_role=None: [],
         ),
     )
 
     resp = logged_in_client.post("/chat/sop_assistant", data={"message": "trigger failure"})
     assert resp.status_code == 200
     assert "Something went wrong" in resp.text
+    assert "Gemini API unavailable" not in resp.text

@@ -1,13 +1,5 @@
 """
-Owns the chat_turns table. Two read shapes are exposed deliberately:
-
-- get_conversation_history(): plain {"role", "content"} dicts, the shape
-  build_graph() expects as conversation_history.
-- get_display_turns(): full rows (confidence, sources, intention included)
-  for rendering the chat template.
-
-Keeping these separate means a change to what the template shows never
-risks leaking extra fields into the graph invocation payload.
+Owns the chat_turns table with trace/user/latency attribution.
 """
 import json
 
@@ -32,7 +24,7 @@ def get_display_turns(session_id: str, assistant_id: str) -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT role, content, confidence, sources, intention, created_at
+            SELECT role, content, confidence, sources, intention, trace_id, latency_ms, created_at
             FROM chat_turns
             WHERE session_id = %s AND assistant_id = %s
             ORDER BY turn_index ASC
@@ -42,27 +34,31 @@ def get_display_turns(session_id: str, assistant_id: str) -> list[dict]:
     return list(rows)
 
 
-def _next_turn_index(conn, session_id: str, assistant_id: str) -> int:
-    row = conn.execute(
-        """
-        SELECT COALESCE(MAX(turn_index), -1) + 1 AS next_index
-        FROM chat_turns
-        WHERE session_id = %s AND assistant_id = %s
-        """,
-        (session_id, assistant_id),
-    ).fetchone()
-    return row["next_index"]
+def _acquire_turn_lock(conn, session_id: str, assistant_id: str) -> None:
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtext(%s))",
+        (f"{session_id}:{assistant_id}",),
+    )
 
 
-def append_user_turn(session_id: str, assistant_id: str, content: str) -> None:
+def append_user_turn(
+    session_id: str,
+    assistant_id: str,
+    content: str,
+    user_id: str | None = None,
+    trace_id: str | None = None,
+) -> None:
     with get_connection() as conn:
-        idx = _next_turn_index(conn, session_id, assistant_id)
+        _acquire_turn_lock(conn, session_id, assistant_id)
         conn.execute(
             """
-            INSERT INTO chat_turns (session_id, assistant_id, turn_index, role, content)
-            VALUES (%s, %s, %s, 'user', %s)
+            INSERT INTO chat_turns
+                (session_id, assistant_id, turn_index, role, content, user_id, trace_id)
+            SELECT %s, %s, COALESCE(MAX(turn_index), -1) + 1, 'user', %s, %s, %s
+            FROM chat_turns
+            WHERE session_id = %s AND assistant_id = %s
             """,
-            (session_id, assistant_id, idx, content),
+            (session_id, assistant_id, content, user_id, trace_id, session_id, assistant_id),
         )
 
 
@@ -73,23 +69,34 @@ def append_assistant_turn(
     confidence: str | None,
     sources: list | None,
     intention: str | None,
+    user_id: str | None = None,
+    trace_id: str | None = None,
+    latency_ms: int | None = None,
 ) -> None:
     with get_connection() as conn:
-        idx = _next_turn_index(conn, session_id, assistant_id)
+        _acquire_turn_lock(conn, session_id, assistant_id)
         conn.execute(
             """
             INSERT INTO chat_turns
-                (session_id, assistant_id, turn_index, role, content, confidence, sources, intention)
-            VALUES (%s, %s, %s, 'assistant', %s, %s, %s, %s)
+                (session_id, assistant_id, turn_index, role, content,
+                 confidence, sources, intention, user_id, trace_id, latency_ms)
+            SELECT %s, %s, COALESCE(MAX(turn_index), -1) + 1, 'assistant', %s,
+                   %s, %s, %s, %s, %s, %s
+            FROM chat_turns
+            WHERE session_id = %s AND assistant_id = %s
             """,
             (
                 session_id,
                 assistant_id,
-                idx,
                 content,
                 confidence,
                 json.dumps(sources) if sources is not None else None,
                 intention,
+                user_id,
+                trace_id,
+                latency_ms,
+                session_id,
+                assistant_id,
             ),
         )
 

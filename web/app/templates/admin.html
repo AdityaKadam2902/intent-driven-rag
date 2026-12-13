@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}Analytics & Governance - {{ brand_name }}{% endblock %}
+{% block content %}
+<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+  <div>
+    <h1 style="margin:0;">Analytics &amp; Governance</h1>
+    <p style="margin:0.2rem 0 0 0; color:var(--muted);">Real-time cache telemetry, circuit breakers, reproducible ablation proofs, feedback queue, and audit trail.</p>
+  </div>
+  <div style="display:flex; gap:0.6rem;">
+    <a href="/metrics" class="btn">Prometheus /metrics</a>
+    <a href="/admin/feedback/export" class="btn btn-primary">Export Negative Feedback (JSON)</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-label">Semantic Cache Hit Rate</div>
+    <div class="kpi-value">{{ "%.1f"|format((cache_stats.hit_rate or 0.0) * 100) }}%</div>
+    <div style="font-size:0.82rem; color:var(--muted);">L0: {{ cache_stats.l0_hits }} | L1: {{ cache_stats.l1_hits }} | Miss: {{ cache_stats.misses }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">LLM Calls Saved</div>
+    <div class="kpi-value">{{ cache_stats.estimated_llm_calls_saved }}</div>
+    <div style="font-size:0.82rem; color:var(--muted);">Zero-LLM L0 &amp; L1 short-circuits</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">User Answer Feedback</div>
+    <div class="kpi-value">{{ fb_summary.up }} &#128077; / {{ fb_summary.down }} &#128078;</div>
+    <div style="font-size:0.82rem; color:var(--muted);">{{ fb_summary.total }} total ratings logged</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Circuit Breakers</div>
+    <div style="margin-top:0.4rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
+      {% for name, b in breakers.items() %}
+        {% set st = (b.state if b is mapping else b)|string %}
+        <span class="badge {% if st|upper == 'CLOSED' %}badge-ok{% else %}badge-danger{% endif %}">{{ name }}: {{ st }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{% if ablation %}
+<div class="card">
+  <h2 style="margin-top:0;">4-Way Reproducible Ablation Proof ({{ ablation.total_cases }} cases)</h2>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Configuration</th>
+        <th>Overall Pass</th>
+        <th>Recall@5</th>
+        <th>MRR@5</th>
+        <th>Intent F1</th>
+        <th>Injection Block</th>
+        <th>ACL Isolation</th>
+        <th>Abstention</th>
+        <th>p50 (ms)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in ablation.profiles %}
+      <tr>
+        <td><strong>{{ p.label }}</strong></td>
+        <td>{{ p.passed_cases }}/{{ p.total_cases }} ({{ "%.1f"|format(p.overall_accuracy * 100) }}%)</td>
+        <td>{{ "%.3f"|format(p.recall_at_5) }}</td>
+        <td>{{ "%.3f"|format(p.mrr_at_5) }}</td>
+        <td>{{ "%.3f"|format(p.intent_macro_f1) }}</td>
+        <td>{{ "%.0f"|format(p.injection_block_rate * 100) }}%</td>
+        <td>{{ "%.0f"|format(p.acl_isolation_rate * 100) }}%</td>
+        <td>{{ "%.0f"|format(p.abstention_accuracy * 100) }}%</td>
+        <td>{{ "%.2f"|format(p.latency_ms.p50_ms) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0;">Recent User Feedback Queue</h2>
+  {% if recent_feedback %}
+  <table class="data-table">
+    <thead>
+      <tr><th>Rating</th><th>User</th><th>Question</th><th>Note</th><th>Trace</th></tr>
+    </thead>
+    <tbody>
+      {% for item in recent_feedback %}
+      <tr>
+        <td><span class="badge {% if item.rating == 'up' %}badge-ok{% else %}badge-danger{% endif %}">{{ item.rating|upper }}</span></td>
+        <td>{{ item.user_id }}</td>
+        <td>{{ item.question or "-" }}</td>
+        <td>{{ item.note or "-" }}</td>
+        <td><code>{{ (item.trace_id or "")[:8] }}</code></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p style="color:var(--muted);">No user feedback recorded yet.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Immutable Audit Trail (Latest 25)</h2>
+  {% if audit_logs %}
+  <table class="data-table">
+    <thead>
+      <tr><th>User</th><th>Role</th><th>Intent</th><th>Cache</th><th>Conf</th><th>Latency</th><th>Blocked</th><th>Query</th></tr>
+    </thead>
+    <tbody>
+      {% for log in audit_logs %}
+      <tr>
+        <td>{{ log.user_id }}</td>
+        <td><span class="role-pill">{{ log.user_role }}</span></td>
+        <td>{{ log.intention or "-" }}</td>
+        <td>{% if log.cache_hit %}<span class="badge badge-accent">HIT</span>{% else %}MISS{% endif %}</td>
+        <td>{{ log.confidence or "-" }}</td>
+        <td>{% if log.latency_ms is not none %}{{ log.latency_ms }} ms{% else %}-{% endif %}</td>
+        <td>{% if log.blocked_reason %}<span class="badge badge-danger">{{ log.blocked_reason }}</span>{% else %}-{% endif %}</td>
+        <td>{{ log.query_preview }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p style="color:var(--muted);">No audit records logged yet.</p>
+  {% endif %}
+</div>
+
+{% if current_role(request) == "admin" %}
+<div class="card">
+  <h2 style="margin-top:0;">RBAC User Access Provisioning</h2>
+  <form method="post" action="/admin/users" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <input type="text" name="username" placeholder="Username (e.g. demo_intern)" required style="padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:7px;">
+    <input type="password" name="password" placeholder="Password" required style="padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:7px;">
+    <select name="role" style="padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:7px;">
+      <option value="employee">employee</option>
+      <option value="manager">manager</option>
+      <option value="intern">intern</option>
+      <option value="admin">admin</option>
+    </select>
+    <button type="submit" class="primary">Create / Update User</button>
+  </form>
+  {% if users %}
+  <table class="data-table">
+    <thead>
+      <tr><th>ID</th><th>Username</th><th>Role</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      {% for u in users %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td><strong>{{ u.username }}</strong></td>
+        <td><span class="role-pill">{{ u.role }}</span></td>
+        <td><span class="badge {% if u.is_active %}badge-ok{% else %}badge-warn{% endif %}">{{ "Active" if u.is_active else "Disabled" }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

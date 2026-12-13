@@ -1,34 +1,35 @@
 {% extends "base.html" %}
-{% block title %}Dashboard — Meldep AgentPod{% endblock %}
+{% block title %}Dashboard - {{ brand_name }}{% endblock %}
 {% block content %}
-<h3 class="mb-4">Assistants</h3>
-<div class="row g-3">
-  {% for assistant in assistants %}
-  <div class="col-md-4">
-    <div class="card h-100 shadow-sm">
-      <div class="card-body d-flex flex-column">
-        <h5 class="card-title"><i class="bi bi-chat-dots"></i> {{ assistant.name }}</h5>
-        <p class="card-text text-muted flex-grow-1">{{ assistant.description }}</p>
-        <div class="d-flex gap-2">
-          <a href="/chat/{{ assistant.id }}" class="btn btn-primary btn-sm">
-            <i class="bi bi-chat"></i> Chat
-          </a>
-          <a href="/documents/{{ assistant.id }}" class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-folder"></i> Documents
-          </a>
-        </div>
-      </div>
-    </div>
-  </div>
-  {% endfor %}
+<h1>Policy &amp; SOP Workspaces</h1>
+<p style="color:var(--muted); margin-top:-0.4rem;">
+  Enterprise RBAC-governed knowledge assistants backed by Hybrid RRF, FlashRank ONNX reranking, structured policy facts, and groundedness verification.
+</p>
 
-  <div class="col-md-4">
-    <div class="card h-100 border-dashed text-center text-muted d-flex align-items-center justify-content-center" style="border-style: dashed;">
-      <div class="card-body">
-        <i class="bi bi-plus-circle fs-3"></i>
-        <p class="mb-0 mt-2 small">More assistants coming soon</p>
+{% if current_role(request) in ("admin", "manager") %}
+  <div class="card" style="display:flex; align-items:center; justify-content:space-between; background:var(--accent-soft); border-color:#c7d2fe;">
+    <div>
+      <strong>Observability &amp; Governance</strong>
+      <div style="font-size:0.88rem; color:#3730a3;">
+        Inspect live semantic cache savings, circuit breakers, ablation benchmarks, user feedback queue, and immutable audit logs.
+      </div>
+    </div>
+    <a href="/admin" class="btn btn-primary">Open Analytics Dashboard</a>
+  </div>
+{% endif %}
+
+{% for a in assistants %}
+  <div class="card">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0 0 0.25rem 0;">{{ a.name }}</h2>
+        <p style="margin:0; color:var(--muted);">{{ a.description }}</p>
+      </div>
+      <div style="display:flex; gap:0.6rem;">
+        <a href="/chat/{{ a.id }}" class="btn btn-primary">Open Chat</a>
+        <a href="/documents/{{ a.id }}" class="btn">Manage Documents</a>
       </div>
     </div>
   </div>
-</div>
+{% endfor %}
 {% endblock %}

@@ -1,4 +1,5 @@
-import os, sys
+import os
+import sys
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
@@ -31,7 +32,9 @@ def _chunk(score=0.7):
 def _pieces(*texts):
     out = []
     for t in texts:
-        c = MagicMock(); c.text = t; out.append(c)
+        c = MagicMock()
+        c.text = t
+        out.append(c)
     return iter(out)
 
 
@@ -69,7 +72,7 @@ def test_status_messages_are_in_order_and_not_repeated():
         messages = [e["message"] for e in _events() if e["type"] == "status"]
     assert messages == ["Understanding your question...", "Searching the SOPs...",
                         "Reading the most relevant sections...", "Preparing the answer...",
-                        "Writing the answer..."]
+                        "Writing the answer...", "Verifying answer against sources..."]
 
 
 def test_direct_reply_has_no_tokens_and_a_complete_final_answer():
@@ -157,3 +160,17 @@ def test_non_streaming_invoke_is_unchanged_and_ignores_the_writer():
          patch("app.graph.nodes.generation.synthesize.generate_content_safe", return_value=resp):
         result = build_graph().invoke({"user_message": "q"})
     assert result["answer"] == "plain answer"
+
+
+def test_stream_answer_records_pipeline_node_timings():
+    from app.observability.metrics import render_prometheus, reset_metrics
+
+    reset_metrics()
+    with patch(CLASSIFY, _classify("informational")), patch(SEARCH, return_value=[_chunk()]), \
+         patch(SYNTH_STREAM, return_value=_pieces("Both approve.")):
+        _events()
+
+    text = render_prometheus()
+    assert 'node="classify_intention"' in text
+    assert "veripolicy_pipeline_node_duration_ms_count" in text
+    assert "veripolicy_pipeline_duration_ms" in text

@@ -1,29 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Log in — Meldep AgentPod{% endblock %}
+{% block title %}Log in - {{ brand_name }}{% endblock %}
 {% block content %}
-<div class="row justify-content-center">
-  <div class="col-md-4 mt-5">
-    <div class="card shadow-sm">
-      <div class="card-body p-4">
-        <h4 class="card-title mb-3 text-center">
-          <i class="bi bi-robot"></i> Meldep AgentPod
-        </h4>
-        {% if error %}
-          <div class="alert alert-danger py-2">{{ error }}</div>
-        {% endif %}
-        <form method="post" action="/login">
-          <div class="mb-3">
-            <label class="form-label">Username</label>
-            <input type="text" name="username" class="form-control" required autofocus>
-          </div>
-          <div class="mb-3">
-            <label class="form-label">Password</label>
-            <input type="password" name="password" class="form-control" required>
-          </div>
-          <button type="submit" class="btn btn-primary w-100">Log in</button>
-        </form>
+<div style="max-width:420px; margin:3.5rem auto;">
+  <div class="card" style="padding:1.75rem;">
+    <h1 style="margin:0 0 0.35rem 0; font-size:1.5rem; text-align:center;">{{ brand_name }}</h1>
+    <p style="margin:0 0 1.25rem 0; text-align:center; color:var(--muted); font-size:0.9rem;">
+      Enterprise Policy &amp; SOP Intelligence Platform
+    </p>
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/login">
+      <div style="margin-bottom:0.9rem;">
+        <label for="login-username" style="display:block; font-weight:600; font-size:0.88rem; margin-bottom:0.3rem;">Username</label>
+        <input id="login-username" type="text" name="username" required autofocus style="width:100%; padding:0.55rem 0.7rem; border:1px solid var(--border); border-radius:7px; font-size:0.95rem;">
       </div>
-    </div>
+      <div style="margin-bottom:1.15rem;">
+        <label for="login-password" style="display:block; font-weight:600; font-size:0.88rem; margin-bottom:0.3rem;">Password</label>
+        <input id="login-password" type="password" name="password" required style="width:100%; padding:0.55rem 0.7rem; border:1px solid var(--border); border-radius:7px; font-size:0.95rem;">
+      </div>
+      <button type="submit" class="primary" style="width:100%; padding:0.6rem; font-size:0.95rem;">Log in</button>
+    </form>
   </div>
 </div>
 {% endblock %}

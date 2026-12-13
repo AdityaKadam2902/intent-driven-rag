@@ -1,4 +1,5 @@
-import os, sys
+import os
+import sys
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
@@ -85,6 +86,12 @@ def test_missing_embedding_writes_layer0_only():
     _, l0, l1 = _run(s)
     l0.assert_called_once()
     l1.assert_not_called()
+
+
+def test_cached_response_preserves_intention_for_hit_metadata():
+    _, l0, _ = _run(_state(intention="informational"))
+    response = l0.call_args.args[2]
+    assert response["intention"] == "informational"
 
 
 def test_empty_answer_is_not_cached():

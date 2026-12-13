@@ -1,10 +1,11 @@
 """
 End-to-end cache behaviour through the REAL compiled graph: real
-cache_lookup / cache_write nodes, real Layer 0 + Layer 1, fakeredis as
-the store. Only the external systems (Gemini, Postgres, the embedder)
-are patched.
+cache_precheck / cache_lookup / cache_write nodes, real Layer 0 + Layer 1,
+fakeredis as the store. Only the external systems (Gemini, Postgres,
+the embedder) are patched.
 """
-import os, sys
+import os
+import sys
 from unittest.mock import MagicMock, patch
 
 import fakeredis
@@ -42,6 +43,8 @@ class Env:
         self.chunks = [_chunk()]
         self.embedding = [0.1] * 8
         self.tags = EntityTags(people=["Vikas Sir"], roles=["Team Lead"], fine_grained_topics=["approval"])
+        self.classify = MagicMock()
+        self.classify.return_value = MagicMock(parsed=IntentionClassification(intention="informational"))
         self.synth = MagicMock()
         self.synth.return_value = MagicMock(text="Team Lead and Vikas Sir approve.")
         self.search = MagicMock(side_effect=lambda *a, **k: self.chunks)
@@ -54,12 +57,11 @@ class Env:
 def env():
     reset_redis_breaker()
     e = Env()
-    classify = MagicMock()
-    classify.return_value = MagicMock(parsed=IntentionClassification(intention="informational"))
     patches = [
-        patch("app.graph.nodes.routing.classify_intention.generate_content_safe", classify),
+        patch("app.graph.nodes.routing.classify_intention.generate_content_safe", e.classify),
         patch("app.graph.nodes.retrieval.retrieve.hybrid_search", e.search),
         patch("app.graph.nodes.generation.synthesize.generate_content_safe", e.synth),
+        patch("app.graph.nodes.cache.cache_precheck.get_all_document_versions", lambda: e.versions),
         patch("app.graph.nodes.cache.cache_lookup.get_all_document_versions", lambda: e.versions),
         patch("app.graph.nodes.cache.cache_lookup.embed_query", lambda q: list(e.embedding)),
         patch("app.ingestion.processors.entity_tagger.tag_entities", lambda q, **k: e.tags),
@@ -81,6 +83,7 @@ def test_second_identical_question_is_served_from_cache(env):
     assert first["answer"] == second["answer"] == "Team Lead and Vikas Sir approve."
     assert not first.get("cache_hit")
     assert second["cache_hit"] is True
+    assert env.classify.call_count == 1  # Zero-LLM precheck skips classify on 2nd ask
     assert env.synth.call_count == 1     # no second LLM call
     assert env.search.call_count == 1    # no second retrieval
     assert second["sources"] == first["sources"]

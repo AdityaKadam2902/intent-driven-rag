@@ -92,3 +92,20 @@ def test_redis_unavailable_on_write_does_not_raise():
 
     with patch("app.cache.layer0_exact.get_redis_client", return_value=fake_client):
         set_layer0("test", {"Doc": "1.0"}, {"answer": "a"})
+
+
+def test_unrelated_document_update_preserves_layer0_cache_hit():
+    """Editing Testing Process must NOT wipe cached answers sourced only
+    from WFH Policy."""
+    client = _fake_client()
+    with patch("app.cache.layer0_exact.get_redis_client", return_value=client):
+        v1 = {"WFH Policy": "1.0", "Testing Process": "1.0"}
+        resp = {"answer": "Team Lead and Vikas Sir approve."}
+        set_layer0("who approves WFH", v1, resp, contributing_titles={"WFH Policy"})
+
+        v2_unrelated = {"WFH Policy": "1.0", "Testing Process": "2.0"}
+        assert get_layer0("who approves WFH", v2_unrelated) == resp
+
+        # Adding a brand new document safely invalidates
+        v3_new_doc = {"WFH Policy": "1.0", "Testing Process": "2.0", "Leave Policy": "1.0"}
+        assert get_layer0("who approves WFH", v3_new_doc) is None

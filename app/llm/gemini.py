@@ -1,16 +1,6 @@
 """
-Thin wrapper around the Gemini API client.
-
-Kept separate from the fact extractor (and future entity tagger, etc.)
-so the actual model/SDK is a swap-out point.
-
-Owns a single, shared CircuitBreaker instance for all Gemini calls
-across the graph. Breaker thresholds are read from EngineConfig
-(app/config/engine_config.py) rather than hardcoded here - this used
-to be CircuitBreaker(failure_threshold=3, recovery_timeout_seconds=30.0)
-hardcoded directly in this file; now it's tunable via
-ENGINE_GEMINI_BREAKER_FAILURE_THRESHOLD / ENGINE_GEMINI_BREAKER_RECOVERY_TIMEOUT_SECONDS
-env vars without touching code, with the same defaults as before.
+Thin wrapper around the Gemini client with transient retry and a shared
+CircuitBreaker.
 """
 import itertools
 import os
@@ -19,20 +9,16 @@ from dotenv import load_dotenv
 from google import genai
 
 from app.config.engine_config import get_engine_config
-from app.reliability.circuit_breaker import CircuitBreaker, CircuitOpenError
+from app.observability.metrics import record_llm_call
+from app.rate_limiting.limiter import retry_with_backoff
+from app.reliability.circuit_breaker import CircuitBreaker
 
 load_dotenv()
 
 _client: genai.Client | None = None
 
-# NOTE: gemini-2.5-flash was shut down early (June 2026, ahead of its
-# originally announced date) - treat this string as something to
-# periodically re-check, not a one-time setting.
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
-# Built lazily from EngineConfig on first use, not at import time - so
-# a test that overrides ENGINE_* env vars before first use gets the
-# right values, rather than whatever was cached at module import.
 _gemini_breaker: CircuitBreaker | None = None
 
 
@@ -61,24 +47,37 @@ def get_client() -> genai.Client:
     return _client
 
 
+def with_gemini_breaker(fn, *args, **kwargs):
+    """Runs any Gemini SDK call through transient retry + shared breaker."""
+    config = get_engine_config()
+    return _get_breaker().call(
+        retry_with_backoff,
+        fn,
+        *args,
+        max_retries=config.llm_max_retries,
+        base_delay_seconds=config.llm_retry_base_delay_seconds,
+        **kwargs,
+    )
+
+
 def generate_content_safe(**kwargs):
-    """Wraps client.models.generate_content() through the shared
-    circuit breaker. Every node that calls Gemini should use this
-    instead of calling client.models.generate_content() directly."""
+    """Wraps generation through transient retry + shared circuit breaker."""
+    config = get_engine_config()
     client = get_client()
-    return _get_breaker().call(client.models.generate_content, **kwargs)
+    record_llm_call("gemini", "generate")
+    return _get_breaker().call(
+        retry_with_backoff,
+        client.models.generate_content,
+        max_retries=config.llm_max_retries,
+        base_delay_seconds=config.llm_retry_base_delay_seconds,
+        **kwargs,
+    )
 
 
 def generate_content_stream_safe(**kwargs):
-    """Streaming counterpart of generate_content_safe: returns an
-    iterator of response chunks (each has .text).
-
-    The breaker protects the part that actually fails in practice -
-    opening the stream (auth, rate limit, network). The first chunk is
-    fetched inside the breaker so those failures count against it and
-    can open it. Errors AFTER the first chunk surface while iterating;
-    callers must handle them (see synthesize.py)."""
+    """Streaming counterpart of generate_content_safe."""
     client = get_client()
+    record_llm_call("gemini", "stream")
 
     def _open():
         iterator = iter(client.models.generate_content_stream(**kwargs))
@@ -95,8 +94,6 @@ def get_breaker_state() -> str:
 
 
 def reset_breaker():
-    """Testing/ops escape hatch. Also resets the cached breaker instance
-    itself, not just its state - so a test changing ENGINE_* env vars
-    between runs actually picks up the new thresholds."""
+    """Testing/ops escape hatch."""
     global _gemini_breaker
     _gemini_breaker = None

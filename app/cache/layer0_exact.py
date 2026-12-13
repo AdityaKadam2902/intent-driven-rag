@@ -1,16 +1,5 @@
 """
-Layer 0 cache - exact match, keyed by normalized query text plus the
-document versions currently in play. This is the cheapest, zero-risk
-layer: if the exact same question is asked again, and nothing has
-changed, return the exact same cached answer instantly.
-
-Why include document versions in the key, not just the query text:
-this is what makes cache invalidation automatic and correct. If any
-relevant document updates, its version changes, the key naturally
-changes too, and the old cached entry is simply never looked up again
-- no explicit invalidation logic needed for this layer specifically.
-(Layer 1's entries DO need explicit invalidation since they're not
-keyed by exact version - see cache/invalidation.py.)
+Layer 0 exact-match cache with per-document invalidation and role-ACL isolation.
 """
 import hashlib
 import json
@@ -23,48 +12,115 @@ LAYER0_KEY_PREFIX = "cache:l0"
 
 
 def _normalize_query(query: str) -> str:
-    """Lowercase, strip, collapse whitespace - so trivial formatting
-    differences ('Who approves WFH?' vs 'who approves wfh') still hit
-    the same cache entry."""
     return " ".join(query.lower().strip().split())
 
 
-def build_layer0_key(query: str, document_versions: dict[str, str]) -> str:
-    """document_versions: {document_title: version} for every document
-    that contributed to (or could contribute to) this answer. Sorted
-    before hashing so key order never matters."""
+def _normalize_role(user_role: str | None) -> str:
+    return (user_role or "*").strip().lower()
+
+
+def build_layer0_key(
+    query: str,
+    document_versions: dict[str, str],
+    user_role: str | None = None,
+) -> str:
     normalized = _normalize_query(query)
     versions_str = json.dumps(dict(sorted(document_versions.items())))
-    combined = f"{normalized}|{versions_str}"
+    role_scope = _normalize_role(user_role)
+    combined = f"{role_scope}|{normalized}|{versions_str}"
     digest = hashlib.sha256(combined.encode()).hexdigest()
     return f"{LAYER0_KEY_PREFIX}:{digest}"
 
 
-def get_layer0(query: str, document_versions: dict[str, str]) -> dict | None:
-    """Returns the cached response dict, or None on a miss OR if Redis
-    is unavailable - a Redis outage must look identical to a cache
-    miss from the caller's perspective, never an error."""
-    key = build_layer0_key(query, document_versions)
+def build_layer0_query_key(query: str, user_role: str | None = None) -> str:
+    """Query + role key used for per-document version validation on read."""
+    normalized = _normalize_query(query)
+    role_scope = _normalize_role(user_role)
+    digest = hashlib.sha256(f"{role_scope}|{normalized}".encode()).hexdigest()
+    return f"{LAYER0_KEY_PREFIX}:q:{digest}"
+
+
+def _entry_is_valid(entry: dict, current_versions: dict[str, str]) -> bool:
+    known_titles = entry.get("known_titles")
+    if known_titles is not None and set(known_titles) != set(current_versions.keys()):
+        return False
+    source_versions = entry.get("source_versions")
+    if not source_versions:
+        return False
+    return all(current_versions.get(t) == v for t, v in source_versions.items())
+
+
+def layer0_payload_is_valid(payload: dict, current_versions: dict[str, str]) -> bool:
+    return _entry_is_valid(payload, current_versions)
+
+
+def get_layer0_payload(query: str, user_role: str | None = None) -> dict | None:
+    """Fetch a cache payload without hitting Postgres for versions.
+
+    Callers that only need to know whether a candidate exists can skip the
+    document-version query entirely, avoiding a DB round trip on every
+    first-turn request. Validate with `layer0_payload_is_valid` once versions
+    are available."""
+    key = build_layer0_query_key(query, user_role=user_role)
     try:
         raw = with_redis_breaker(get_redis_client().get, key)
-    except CircuitOpenError:
-        return None
-    except Exception:
+    except (CircuitOpenError, Exception):
         return None
     if raw is None:
         return None
-    return json.loads(raw)
+
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        return None
+
+    if not isinstance(payload, dict) or "response" not in payload:
+        return None
+    return payload
 
 
-def set_layer0(query: str, document_versions: dict[str, str], response: dict) -> None:
-    """Write-through after a real answer is generated. Failures here
-    are silently swallowed - a failed cache WRITE should never break
-    the response the user is about to receive."""
-    key = build_layer0_key(query, document_versions)
+def get_layer0(
+    query: str,
+    document_versions: dict[str, str],
+    user_role: str | None = None,
+) -> dict | None:
+    payload = get_layer0_payload(query, user_role=user_role)
+    if payload is None or not _entry_is_valid(payload, document_versions):
+        return None
+    return payload["response"]
+
+
+def set_layer0(
+    query: str,
+    document_versions: dict[str, str],
+    response: dict,
+    contributing_titles: set[str] | list[str] | None = None,
+    user_role: str | None = None,
+) -> None:
+    key = build_layer0_query_key(query, user_role=user_role)
     config = get_engine_config()
+
+    if contributing_titles:
+        source_versions = {
+            t: document_versions[t]
+            for t in contributing_titles
+            if t in document_versions
+        }
+    else:
+        source_versions = dict(document_versions)
+
+    payload = {
+        "response": response,
+        "source_versions": source_versions,
+        "known_titles": sorted(document_versions.keys()),
+        "user_role": _normalize_role(user_role),
+    }
     try:
         with_redis_breaker(
-            get_redis_client().set, key, json.dumps(response), ex=config.cache_ttl_seconds
+            get_redis_client().set,
+            key,
+            json.dumps(payload),
+            ex=config.cache_ttl_seconds,
         )
     except (CircuitOpenError, Exception):
         pass

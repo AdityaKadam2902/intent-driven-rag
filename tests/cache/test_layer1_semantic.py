@@ -124,3 +124,26 @@ def test_redis_unavailable_on_write_does_not_raise():
 
     with patch("app.cache.layer1_semantic.get_redis_client", return_value=fake_client):
         set_layer1([0.1] * 768, {"roles": ["Team Lead"]}, {"Doc": "1.0"}, {"answer": "a"})
+
+
+def test_expired_entry_is_skipped_even_if_index_key_still_alive():
+    import json
+    import time
+
+    client = _fake_client()
+    with patch("app.cache.layer1_semantic.get_redis_client", return_value=client):
+        embedding = [0.1] * 8
+        entities = {"people": [], "roles": ["Team Lead"], "topics": ["leave"]}
+        versions = {"Leave Policy": "1.0"}
+        stale_entry = {
+            "embedding": embedding,
+            "entities": entities,
+            "document_versions": versions,
+            "source_versions": versions,
+            "known_titles": ["Leave Policy"],
+            "response": {"answer": "old"},
+            "cached_at": time.time() - 999999,
+        }
+        client.lpush("cache:l1:index", json.dumps(stale_entry))
+
+        assert get_layer1(embedding, entities, versions) is None

@@ -1,13 +1,11 @@
 """
-Follow-up resolution - Section 3's "Load history, then retrieve" path.
-
-Circuit breaker: if Gemini is down, falls back to using the raw
-follow-up message as the search query directly (worse recall than a
-properly resolved query, but never a crash).
+Follow-up resolution - rewrites context-dependent queries using the
+sliding multi-turn conversation window so 3+ turn chains retain context.
 """
-from pydantic import BaseModel, Field
 from google.genai import types
+from pydantic import BaseModel, Field
 
+from app.graph.nodes.routing.history_utils import format_recent_history
 from app.graph.state import GraphState
 from app.llm.gemini import DEFAULT_MODEL, generate_content_safe
 from app.reliability.circuit_breaker import CircuitOpenError
@@ -16,14 +14,15 @@ from app.reliability.circuit_breaker import CircuitOpenError
 class ResolvedQuery(BaseModel):
     resolved_query: str = Field(
         description="The follow-up question rewritten as a standalone "
-        "question, incorporating the necessary context from the "
-        "previous message so it can be searched on its own."
+        "question, incorporating all necessary context from the "
+        "conversation so it can be searched on its own."
     )
 
 
-RESOLVE_PROMPT = """The user sent a follow-up message that only makes sense in context of the previous turn. Rewrite it as a standalone question that includes the necessary context, so it can be searched without needing the conversation history.
+RESOLVE_PROMPT = """The user sent a follow-up message that relies on context from the recent conversation. Rewrite it as a complete, standalone question that can be searched without needing the conversation history.
 
-Previous message: {previous_message}
+Recent conversation:
+{recent_history}
 
 Follow-up message: {message}
 
@@ -32,17 +31,17 @@ Rewrite the follow-up as a complete, standalone question.
 
 
 def resolve_follow_up(state: GraphState) -> dict:
-    history = state.get("conversation_history", [])
-    previous_message = history[-1]["content"] if history else ""
+    recent_history = format_recent_history(state.get("conversation_history", []))
 
-    if not previous_message:
+    if not recent_history:
         return {"resolved_query": state["user_message"]}
 
     try:
         response = generate_content_safe(
             model=DEFAULT_MODEL,
             contents=RESOLVE_PROMPT.format(
-                previous_message=previous_message, message=state["user_message"]
+                recent_history=recent_history,
+                message=state["user_message"],
             ),
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -51,9 +50,6 @@ def resolve_follow_up(state: GraphState) -> dict:
             ),
         )
     except CircuitOpenError:
-        # Gemini is down - fall back to the raw follow-up text as the
-        # search query. Worse recall (less context in the query) but
-        # never a crash.
         return {"resolved_query": state["user_message"]}
 
     result: ResolvedQuery = response.parsed

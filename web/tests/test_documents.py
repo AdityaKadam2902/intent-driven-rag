@@ -239,3 +239,20 @@ def test_admin_delete_is_audited(client_with_role, monkeypatch):
     assert calls["action"] == "document.delete"
     assert calls["target"] == "Secret Policy"
     assert calls["user_role"] == "admin"
+
+
+def test_upload_rejects_disguised_executable_and_nul_markdown(logged_in_client, fake_run_store):
+    for fname, payload in (
+        ("malware.pdf", b"MZ\x90\x00binary"),
+        ("elf.docx", b"\x7fELF\x02\x01\x01\x00binary"),
+        ("poison.md", b"# Policy\x00binary"),
+    ):
+        resp = logged_in_client.post(
+            "/documents/sop_assistant/upload",
+            files={"files": (fname, io.BytesIO(payload), "application/octet-stream")},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+
+    page = logged_in_client.get("/documents/sop_assistant")
+    assert "No files staged yet" in page.text

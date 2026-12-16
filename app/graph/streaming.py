@@ -110,6 +110,8 @@ def stream_answer(
             "cache_hit": bool(final.get("cache_hit")),
             "verified": bool(final.get("verification_passed", True)),
             "blocked_reason": final.get("blocked_reason"),
+            "dlp_redacted": bool(final.get("dlp_redacted")),
+            "dlp_categories": final.get("dlp_categories", []),
             "latency_ms": latency_ms,
             "trace": trace_steps,
         }

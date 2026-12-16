@@ -21,6 +21,7 @@ from app.graph.nodes.generation.synthesize import _format_excerpts, _format_fact
 from app.graph.state import GraphState
 from app.llm.gemini import DEFAULT_MODEL, generate_content_safe
 from app.reliability.circuit_breaker import CircuitOpenError
+from app.security.pii_guard import scan_and_redact
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,17 @@ def verify_answer(state: GraphState) -> dict:
     answer = state.get("answer") or ""
     prior_confidence = state.get("confidence", "Low")
 
+    dlp_update: dict = {}
+    if config.enable_dlp_guardrails and answer:
+        dlp = scan_and_redact(answer, stage="verification_egress")
+        if dlp.modified:
+            answer = dlp.sanitized_text
+            dlp_update = {
+                "answer": answer,
+                "dlp_redacted": True,
+                "dlp_categories": dlp.redactions,
+            }
+
     # Skip verification when disabled, DB down, no sources, or already degraded/Low
     if (
         not config.enable_verification
@@ -100,7 +112,7 @@ def verify_answer(state: GraphState) -> dict:
         or not answer
         or "trouble generating a written answer" in answer.lower()
     ):
-        return {"verification_passed": True}
+        return {"verification_passed": True, **dlp_update}
 
     deterministic_issues = _check_deterministic_constraints(answer, chunks, facts)
     top_signal = 0.0
@@ -121,6 +133,7 @@ def verify_answer(state: GraphState) -> dict:
             "supported_claim_ratio": 1.0,
             "confidence": "High",
             "verification_feedback": "",
+            **dlp_update,
         }
 
     query = state.get("resolved_query") or state["user_message"]
@@ -153,11 +166,12 @@ def verify_answer(state: GraphState) -> dict:
             "verification_passed": not bool(deterministic_issues),
             "confidence": capped,
             "verification_feedback": "; ".join(deterministic_issues),
+            **dlp_update,
         }
     except Exception as exc:
         logger.warning("Verification check errored (%s); capping confidence", exc)
         capped = "Medium" if prior_confidence == "High" else prior_confidence
-        return {"verification_passed": True, "confidence": capped}
+        return {"verification_passed": True, "confidence": capped, **dlp_update}
 
     all_issues = deterministic_issues + list(judgment.unsupported_claims)
     passed = (
@@ -176,6 +190,7 @@ def verify_answer(state: GraphState) -> dict:
             "supported_claim_ratio": judgment.supported_claim_ratio,
             "confidence": calibrated,
             "verification_feedback": "",
+            **dlp_update,
         }
 
     feedback = "; ".join(all_issues) if all_issues else judgment.reason
@@ -187,10 +202,12 @@ def verify_answer(state: GraphState) -> dict:
             "supported_claim_ratio": judgment.supported_claim_ratio,
             "confidence": "Low",
             "verification_feedback": feedback,
+            **dlp_update,
         }
 
     return {
         "verification_passed": False,
         "supported_claim_ratio": judgment.supported_claim_ratio,
         "verification_feedback": feedback,
+        **dlp_update,
     }

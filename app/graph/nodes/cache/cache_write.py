@@ -10,7 +10,12 @@ from app.graph.state import GraphState
 
 
 def cache_write(state: GraphState) -> dict:
-    if state.get("cache_hit") or state.get("db_unavailable") or state.get("guardrail_blocked"):
+    if (
+        state.get("cache_hit")
+        or state.get("db_unavailable")
+        or state.get("guardrail_blocked")
+        or state.get("dlp_redacted")
+    ):
         return {}
 
     answer = state.get("answer")

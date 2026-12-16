@@ -15,6 +15,8 @@ class GraphState(TypedDict, total=False):
 
     guardrail_blocked: bool
     blocked_reason: str
+    dlp_redacted: bool
+    dlp_categories: list[str]
 
     intention: IntentionLabel
     resolved_query: str

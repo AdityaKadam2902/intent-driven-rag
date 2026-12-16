@@ -17,6 +17,8 @@ _HELP = {
     "veripolicy_pipeline_node_duration_ms": "Query-pipeline node latency in milliseconds",
     "veripolicy_pipeline_duration_ms": "End-to-end query-pipeline latency in milliseconds",
     "veripolicy_llm_calls_total": "Gemini calls by kind (generate/stream/embed)",
+    "veripolicy_guardrail_blocks_total": "Prompt-injection, indirect poisoning, and DLP blocks by stage and rule",
+    "veripolicy_dlp_redactions_total": "PII and secret DLP redactions by stage and category",
 }
 
 
@@ -193,6 +195,18 @@ def record_pipeline_total(duration_ms: float) -> None:
 def record_llm_call(provider: str = "gemini", kind: str = "generate") -> None:
     _registry.inc(
         "veripolicy_llm_calls_total", {"provider": provider, "kind": kind}
+    )
+
+
+def record_guardrail_block(stage: str, rule: str) -> None:
+    _registry.inc(
+        "veripolicy_guardrail_blocks_total", {"stage": stage, "rule": rule}
+    )
+
+
+def record_dlp_redaction(stage: str, category: str) -> None:
+    _registry.inc(
+        "veripolicy_dlp_redactions_total", {"stage": stage, "category": category}
     )
 
 

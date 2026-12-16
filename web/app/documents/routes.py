@@ -97,6 +97,16 @@ def documents_page(
     )
 
 
+def _is_safe_upload_bytes(head: bytes, filename: str) -> bool:
+    """Blocks disguised executable binaries (PE/ELF) and NUL bytes inside plain-text files."""
+    if head.startswith((b"MZ", b"\x7fELF")):
+        return False
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in {".txt", ".md", ".markdown"} and b"\x00" in head:
+        return False
+    return True
+
+
 @router.post("/{assistant_id}/upload", dependencies=[Depends(verify_csrf)])
 def upload_documents(
     request: Request,
@@ -124,17 +134,27 @@ def upload_documents(
 
         written = 0
         too_large = False
+        unsafe_binary = False
+        first_chunk = True
         with open(dest, "wb") as out:
             while True:
                 chunk = f.file.read(65536)
                 if not chunk:
+                    break
+                if first_chunk:
+                    first_chunk = False
+                    if not _is_safe_upload_bytes(chunk[:64], safe_name):
+                        unsafe_binary = True
+                        break
+                if safe_name.lower().endswith((".txt", ".md", ".markdown")) and b"\x00" in chunk:
+                    unsafe_binary = True
                     break
                 written += len(chunk)
                 if written > max_bytes:
                     too_large = True
                     break
                 out.write(chunk)
-        if too_large and os.path.exists(dest):
+        if (too_large or unsafe_binary) and os.path.exists(dest):
             os.remove(dest)
 
     staged = sorted(os.listdir(staging))

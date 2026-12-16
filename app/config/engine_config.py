@@ -37,6 +37,10 @@ class EngineConfig(BaseSettings):
     enable_deterministic_intent_fastpath: bool = True
     enable_deterministic_query_entities: bool = True
 
+    # --- Security & Guardrails ---
+    enable_indirect_injection_guard: bool = True
+    enable_dlp_guardrails: bool = True
+
     # --- Ingestion ---
     ingestion_call_pacing_seconds: float = 4.5
     embedding_batch_size: int = 20

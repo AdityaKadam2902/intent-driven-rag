@@ -13,14 +13,43 @@ from app.ingestion.processors.chunker import chunk_sop
 from app.ingestion.processors.entity_tagger import tag_entities_for_chunks
 from app.ingestion.processors.fact_extractor import extract_facts_for_chunks
 from app.ingestion.processors.structure_validator import assess_structure_quality
+from app.observability.metrics import record_guardrail_block
 from app.repositories.document_repository import (
     ChunkRecord,
     FactRecord,
     get_document_version,
     upsert_document,
 )
+from app.security.prompt_firewall import (
+    detect_indirect_injection,
+    scan_document_chunks,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _record_quarantine(
+    summary: dict,
+    *,
+    title: str,
+    version: str,
+    rule: str,
+    verbose: bool,
+) -> None:
+    """Records telemetry and audit errors when a document is quarantined."""
+    summary["flagged_injection"] += 1
+    record_guardrail_block(stage="ingestion_quarantine", rule=rule)
+    logger.warning(
+        "Quarantined document '%s' (v%s) due to indirect prompt injection rule=%s",
+        title,
+        version,
+        rule,
+    )
+    summary["errors"].append(
+        f"{title}: quarantined due to suspected indirect prompt injection ({rule})"
+    )
+    if verbose:
+        print(f"QUARANTINED (indirect injection={rule}): {title}")
 
 
 def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
@@ -31,7 +60,8 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
 
     summary = {
         "inserted": 0, "updated": 0, "skipped_unchanged": 0,
-        "flagged_structure": 0, "facts_extracted": 0, "errors": [],
+        "flagged_structure": 0, "flagged_injection": 0,
+        "facts_extracted": 0, "errors": [],
     }
 
     for doc in docs:
@@ -51,6 +81,18 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
                     print(f"SKIP (unchanged, v{incoming_version}): {title}")
                 continue
 
+            if config.enable_indirect_injection_guard:
+                poison_rule = detect_indirect_injection(doc.body)
+                if poison_rule:
+                    _record_quarantine(
+                        summary,
+                        title=title,
+                        version=incoming_version,
+                        rule=poison_rule,
+                        verbose=verbose,
+                    )
+                    continue
+
             quality = assess_structure_quality(doc.body)
             if not quality.is_reliable:
                 summary["flagged_structure"] += 1
@@ -64,6 +106,18 @@ def ingest_directory(source_dir: str, verbose: bool = True) -> dict:
             if not chunks:
                 summary["errors"].append(f"{title}: produced 0 chunks")
                 continue
+
+            if config.enable_indirect_injection_guard:
+                chunk_findings = scan_document_chunks(chunks)
+                if chunk_findings:
+                    _record_quarantine(
+                        summary,
+                        title=title,
+                        version=incoming_version,
+                        rule=chunk_findings[0][1],
+                        verbose=verbose,
+                    )
+                    continue
 
             category = doc.metadata.get("Category")
             sub_category = doc.metadata.get("Sub Category")

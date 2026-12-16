@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-16T09:18:46+00:00",
+  "generated_at": "2026-12-16T19:36:43+00:00",
   "environment": {
     "python": "3.12.6",
     "platform": "Windows-11-10.0.26300-SP0"
@@ -13,30 +13,30 @@
     "false_positives": 0,
     "iterations": 200,
     "count": 25800,
-    "mean_ms": 0.018,
-    "p50_ms": 0.016,
-    "p95_ms": 0.035
+    "mean_ms": 0.057,
+    "p50_ms": 0.049,
+    "p95_ms": 0.102
   },
   "layer0": {
     "status": "ok",
     "hit": {
       "count": 300,
-      "mean_ms": 0.374,
-      "p50_ms": 0.355,
-      "p95_ms": 0.517
+      "mean_ms": 0.308,
+      "p50_ms": 0.283,
+      "p95_ms": 0.406
     },
     "miss": {
       "count": 300,
-      "mean_ms": 0.366,
-      "p50_ms": 0.337,
-      "p95_ms": 0.59
+      "mean_ms": 0.305,
+      "p50_ms": 0.276,
+      "p95_ms": 0.415
     },
     "db_versions": {
       "status": "ok",
       "count": 30,
-      "mean_ms": 0.713,
-      "p50_ms": 0.708,
-      "p95_ms": 1.336
+      "mean_ms": 0.744,
+      "p50_ms": 0.606,
+      "p95_ms": 1.09
     }
   },
   "layer1": {
@@ -45,8 +45,8 @@
     "dim": 768,
     "iterations": 20,
     "count": 20,
-    "mean_ms": 15.74,
-    "p50_ms": 13.241,
-    "p95_ms": 30.257
+    "mean_ms": 14.907,
+    "p50_ms": 14.195,
+    "p95_ms": 26.463
   }
 }

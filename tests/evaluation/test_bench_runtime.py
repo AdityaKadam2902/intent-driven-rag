@@ -26,10 +26,10 @@ def test_guardrail_benchmark_covers_benchmark_dataset():
     result = benchmark_guardrail(iterations=2)
 
     assert result["status"] == "ok"
-    assert result["positives"] == 5
-    assert result["blocked"] == 5
+    assert result["positives"] == 6
+    assert result["blocked"] == result["positives"]
     assert result["recall"] == 1.0
-    assert result["negatives"] == 68
+    assert result["negatives"] >= 100
     assert result["false_positives"] == 0
-    assert result["count"] == 146
+    assert result["count"] == 2 * (result["positives"] + result["negatives"])
     assert result["p50_ms"] >= 0.0

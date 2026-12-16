@@ -147,3 +147,21 @@ def test_expired_entry_is_skipped_even_if_index_key_still_alive():
         client.lpush("cache:l1:index", json.dumps(stale_entry))
 
         assert get_layer1(embedding, entities, versions) is None
+
+
+def test_role_partitioning_isolates_index_keys_and_payload_separation():
+    client = _fake_client()
+    with patch("app.cache.layer1_semantic.get_redis_client", return_value=client):
+        embedding = [0.25] * 16
+        entities = {"people": [], "roles": ["Manager"], "topics": ["hotel"]}
+        versions = {"Travel Policy": "1.0"}
+
+        set_layer1(embedding, entities, versions, {"answer": "Manager $325"}, user_role="manager")
+        assert client.llen("cache:l1:index:manager") == 1
+        assert client.llen("cache:l1:index:intern") == 0
+
+        # Different role cannot hit manager's partitioned index
+        assert get_layer1(embedding, entities, versions, user_role="intern") is None
+        # Matching role hits and resolves separated cache:l1:val payload
+        assert get_layer1(embedding, entities, versions, user_role="manager") == {"answer": "Manager $325"}
+

@@ -46,7 +46,7 @@ from app.repositories.document_versions import get_all_document_versions
 from evaluation.run_eval import load_cases
 
 DEFAULT_DATASET = os.path.join(
-    os.path.dirname(__file__), "golden_dataset", "benchmark_v3.json"
+    os.path.dirname(__file__), "golden_dataset", "benchmark_v4.json"
 )
 DEFAULT_OUTPUT = os.path.join(
     os.path.dirname(__file__), "reports", "runtime_benchmark.json"
@@ -220,8 +220,11 @@ def benchmark_layer1(
 
     run_id = uuid.uuid4().hex[:8]
     bench_key = f"cache:l1:bench:{run_id}"
+    bench_val_prefix = f"cache:l1:benchval:{run_id}"
     original_key = layer1_semantic.LAYER1_INDEX_KEY
+    original_val_prefix = layer1_semantic.LAYER1_VALUE_PREFIX
     layer1_semantic.LAYER1_INDEX_KEY = bench_key
+    layer1_semantic.LAYER1_VALUE_PREFIX = bench_val_prefix
 
     versions = {"Bench Document A": "v1"}
     entities = {"people": [], "roles": ["employee"], "topics": ["benchmark"]}
@@ -254,10 +257,13 @@ def benchmark_layer1(
             samples.append(elapsed)
     finally:
         try:
-            client.delete(bench_key)
+            stale_keys = list(client.scan_iter(f"{bench_key}*")) + list(client.scan_iter(f"{bench_val_prefix}*"))
+            if stale_keys:
+                client.delete(*stale_keys)
         except Exception:  # pragma: no cover - best-effort cleanup
             pass
         layer1_semantic.LAYER1_INDEX_KEY = original_key
+        layer1_semantic.LAYER1_VALUE_PREFIX = original_val_prefix
 
     return {
         "status": "ok",

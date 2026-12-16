@@ -5,6 +5,7 @@ sliding multi-turn conversation window so 3+ turn chains retain context.
 from google.genai import types
 from pydantic import BaseModel, Field
 
+from app.config.engine_config import get_engine_config
 from app.graph.nodes.routing.history_utils import format_recent_history
 from app.graph.state import GraphState
 from app.llm.gemini import DEFAULT_MODEL, generate_content_safe
@@ -38,7 +39,7 @@ def resolve_follow_up(state: GraphState) -> dict:
 
     try:
         response = generate_content_safe(
-            model=DEFAULT_MODEL,
+            model=get_engine_config().llm_model or DEFAULT_MODEL,
             contents=RESOLVE_PROMPT.format(
                 recent_history=recent_history,
                 message=state["user_message"],

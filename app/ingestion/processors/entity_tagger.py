@@ -23,6 +23,7 @@ Fix, in two parts:
     much for a fixed list to make sense), but are now explicitly
     normalized to consistent casing after extraction.
 """
+import re
 import time
 
 from app.config.engine_config import get_engine_config
@@ -142,7 +143,7 @@ def tag_entities(
 
     response = with_gemini_breaker(
         client.models.generate_content,
-        model=DEFAULT_MODEL,
+        model=get_engine_config().llm_model or DEFAULT_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -193,3 +194,77 @@ def tag_entities_for_chunks(
         )
         results[chunk.chunk_index] = tags
     return results
+
+
+_KNOWN_PEOPLE_TOKENS = (
+    "vikas sir",
+    "sandhya mam",
+)
+
+_KNOWN_ROLE_TOKENS = (
+    "individual contributor",
+    "department head",
+    "hr operations",
+    "finance controller",
+    "vp finance",
+    "team lead",
+    "project manager",
+    "director",
+    "manager",
+    "intern",
+    "employee",
+    "cfo",
+    "qa",
+)
+
+_DISTINGUISHING_QUALIFIERS = (
+    "client entertainment",
+    "standard city",
+    "ground transport",
+    "hotel lodging",
+    "daily meals",
+    "bereavement",
+    "international",
+    "domestic",
+    "parental",
+    "secondary",
+    "primary",
+    "tier-0",
+    "tier-1",
+    "sev-1",
+    "sev-2",
+    "sev-3",
+    "regression",
+    "retesting",
+    "production",
+    "staging",
+    "defect",
+    "sick",
+    "pto",
+)
+
+
+def extract_query_entities_deterministic(query: str) -> EntityTags:
+    """Zero-token query entity extraction for L1 semantic cache guards and entity boost.
+
+    Matches named people, role titles, policy qualifiers, fine-grained topics,
+    and numeric bounds so swaps like Primary vs Secondary Caregiver or Tier-1 vs
+    Standard City never collide in semantic cache.
+    """
+    lowered = (query or "").lower()
+    people = sorted({_normalize(p) for p in _KNOWN_PEOPLE_TOKENS if re.search(rf"\b{re.escape(p)}\b", lowered)})
+    roles = sorted({_normalize(r) for r in _KNOWN_ROLE_TOKENS if re.search(rf"\b{re.escape(r)}\b", lowered)})
+    nums = sorted(n.replace(",", "") for n in re.findall(r"(?<!-)\b\d+(?:,\d{3})*\b", lowered))
+    qualifiers = sorted(
+        {
+            q
+            for q in _DISTINGUISHING_QUALIFIERS
+            if re.search(rf"\b{re.escape(q)}\b", lowered)
+        }
+    )
+    matched_topics = [
+        t for t in FINE_GRAINED_TOPICS
+        if t.replace("_", " ") in lowered
+    ]
+    topics = sorted(set(matched_topics + qualifiers + nums))
+    return EntityTags(people=people, roles=roles, fine_grained_topics=topics)

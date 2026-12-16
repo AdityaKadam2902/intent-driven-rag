@@ -106,3 +106,21 @@ def test_embedding_failure_degrades_to_layer0_only_and_stashes_no_embedding():
     assert result["cache_hit"] is False
     assert "_cache_query_embedding" not in result
     l1.assert_not_called()
+
+
+def test_cache_hit_preserves_existing_follow_up_intention():
+    cached_with_intent = {**CACHED, "intention": "informational"}
+    with _p("get_all_document_versions", return_value=VERSIONS), \
+         _p("get_layer0", return_value=None), \
+         _p("embed_query", return_value=[0.1] * 4), \
+         _p("_extract_query_entities", return_value=ENTITIES), \
+         _p("get_layer1", return_value=cached_with_intent):
+        result = cache_lookup({
+            "user_message": "what about interns?",
+            "resolved_query": "Are interns allowed WFH?",
+            "intention": "follow_up",
+        })
+
+    assert result["cache_hit"] is True
+    assert "intention" not in result
+

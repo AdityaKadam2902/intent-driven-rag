@@ -7,20 +7,35 @@ from concurrent.futures import ThreadPoolExecutor
 from app.cache.layer0_exact import get_layer0
 from app.cache.layer1_semantic import get_layer1
 from app.cache.metrics import get_cache_metrics
+from app.config.engine_config import get_engine_config
 from app.graph.state import GraphState
 from app.ingestion.embeddings.embedder import embed_query
 from app.repositories.document_versions import get_all_document_versions
 
 
 def _extract_query_entities(query: str) -> dict:
-    from app.ingestion.processors.entity_tagger import tag_entities
+    config = get_engine_config()
+    if config.enable_deterministic_query_entities:
+        from app.ingestion.processors.entity_tagger import extract_query_entities_deterministic
 
-    tags = tag_entities(query)
+        tags = extract_query_entities_deterministic(query)
+    else:
+        from app.ingestion.processors.entity_tagger import tag_entities
+
+        tags = tag_entities(query)
     return {
         "people": tags.people,
         "roles": tags.roles,
         "topics": tags.fine_grained_topics,
     }
+
+
+def _build_hit_update(state: GraphState, hit: dict) -> dict:
+    # Preserve the current turn's classified intention (e.g. 'follow_up')
+    # rather than letting a previously cached standalone 'informational' hit overwrite it.
+    if state.get("intention"):
+        return {"cache_hit": True, **{k: v for k, v in hit.items() if k != "intention"}}
+    return {"cache_hit": True, **hit}
 
 
 def cache_lookup(state: GraphState) -> dict:
@@ -47,7 +62,7 @@ def cache_lookup(state: GraphState) -> dict:
     )
     if l0 is not None:
         metrics.record_hit("l0")
-        return {"cache_hit": True, **l0}
+        return _build_hit_update(state, l0)
 
     miss: dict = {"cache_hit": False, "_cache_document_versions": document_versions}
 
@@ -78,7 +93,7 @@ def cache_lookup(state: GraphState) -> dict:
     )
     if l1 is not None:
         metrics.record_hit("l1")
-        return {"cache_hit": True, **l1}
+        return _build_hit_update(state, l1)
 
     metrics.record_miss()
     miss["_cache_query_entities"] = query_entities

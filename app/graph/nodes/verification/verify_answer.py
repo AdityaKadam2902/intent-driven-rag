@@ -103,13 +103,33 @@ def verify_answer(state: GraphState) -> dict:
         return {"verification_passed": True}
 
     deterministic_issues = _check_deterministic_constraints(answer, chunks, facts)
+    top_signal = 0.0
+    if chunks:
+        top_signal = max(
+            float(getattr(chunks[0], "rerank_score", None) or 0.0),
+            float(getattr(chunks[0], "combined_score", None) or 0.0),
+        )
+    if (
+        config.enable_confident_verify_skip
+        and not deterministic_issues
+        and prior_confidence == "High"
+        and "[" in answer
+        and top_signal >= config.verify_skip_min_confidence_score
+    ):
+        return {
+            "verification_passed": True,
+            "supported_claim_ratio": 1.0,
+            "confidence": "High",
+            "verification_feedback": "",
+        }
+
     query = state.get("resolved_query") or state["user_message"]
     excerpts = _format_excerpts(chunks)
     facts_section = _format_facts(facts)
 
     try:
         resp = generate_content_safe(
-            model=DEFAULT_MODEL,
+            model=config.llm_model or DEFAULT_MODEL,
             contents=VERIFICATION_PROMPT.format(
                 question=query,
                 excerpts=excerpts,

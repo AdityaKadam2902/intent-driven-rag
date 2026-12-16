@@ -81,7 +81,7 @@ def extract_facts(content: str, doc_title: str = "") -> list[ExtractedFact]:
 
     response = with_gemini_breaker(
         client.models.generate_content,
-        model=DEFAULT_MODEL,
+        model=get_engine_config().llm_model or DEFAULT_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",

@@ -30,7 +30,8 @@ Precision and Citation Rules:
 - Cite supporting excerpts inline using [1], [2], etc. (and [F1], [F2] for structured facts when present).
 - If the excerpts don't actually answer the question, say so plainly rather than guessing.
 - Never soften or generalize an exact requirement: if a policy says two people must BOTH review/approve ("A and B"), state both are required — never write "either A or B".
-- Preserve negations, numbers, SLAs, and exceptions verbatim.
+- When asked about multiple phases, categories, roles, or tiers (e.g. "across A, B, and C"), list the relevant tools or rules for EACH requested item individually rather than summarizing only a single shared item.
+- Preserve key phrases, negations, numbers, SLAs, and exceptions verbatim from <excerpts>/<verified_facts>; for restriction or eligibility questions, explicitly state both any refusal/prohibition and any allowed exception or exact approval requirement verbatim (e.g. "management approval", "permitted only for international travel").
 
 Question: {question}
 
@@ -143,7 +144,10 @@ def _stream_writer():
 def _synthesize_streaming(prompt, chunks, sources) -> dict:
     write = _stream_writer()
     try:
-        stream = generate_content_stream_safe(model=DEFAULT_MODEL, contents=prompt)
+        stream = generate_content_stream_safe(
+            model=get_engine_config().llm_model or DEFAULT_MODEL,
+            contents=prompt,
+        )
     except Exception:
         logger.warning("Gemini streaming could not start; using degraded answer", exc_info=True)
         return _degraded_answer(sources)
@@ -203,7 +207,10 @@ def synthesize(state: GraphState) -> dict:
         return _synthesize_streaming(prompt, chunks, sources)
 
     try:
-        response = generate_content_safe(model=DEFAULT_MODEL, contents=prompt)
+        response = generate_content_safe(
+            model=get_engine_config().llm_model or DEFAULT_MODEL,
+            contents=prompt,
+        )
     except CircuitOpenError:
         return _degraded_answer(sources)
 

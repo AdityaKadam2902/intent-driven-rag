@@ -23,7 +23,7 @@ class RetrievedFact:
 
 def _run_fact_query(query_text: str, limit: int, user_role: str | None = None):
     role_filter = ""
-    params: list = [query_text]
+    params: list = [query_text, query_text]
     if user_role:
         role_filter = "AND %s = ANY(d.allowed_roles)"
         params.append(user_role.strip().lower())
@@ -35,36 +35,51 @@ def _run_fact_query(query_text: str, limit: int, user_role: str | None = None):
             cur.execute(
                 f"""
                 WITH q AS (
-                    SELECT websearch_to_tsquery('english', %s) AS tsq
-                )
-                SELECT
-                    f.id,
-                    f.document_id,
-                    d.title,
-                    f.document_version,
-                    f.policy,
-                    f.value,
-                    f.condition,
-                    f.source_heading,
-                    ts_rank_cd(
+                    SELECT
+                        websearch_to_tsquery('english', %s) AS tsq_and,
+                        NULLIF(
+                            replace(plainto_tsquery('english', %s)::text, ' & ', ' | '),
+                            ''
+                        )::tsquery AS tsq_or
+                ),
+                doc_facts AS (
+                    SELECT
+                        f.id,
+                        f.document_id,
+                        d.title,
+                        f.document_version,
+                        f.policy,
+                        f.value,
+                        f.condition,
+                        f.source_heading,
                         to_tsvector(
                             'english',
                             replace(f.policy, '_', ' ') || ' ' || f.value || ' ' ||
                             COALESCE(f.condition, '') || ' ' || COALESCE(f.source_heading, '')
-                        ),
-                        q.tsq
+                        ) AS tsv
+                    FROM sop_facts f
+                    JOIN sop_documents d ON d.id = f.document_id
+                    WHERE d.status = 'Published'
+                      AND d.is_active = 'Active'
+                      {role_filter}
+                )
+                SELECT
+                    df.id,
+                    df.document_id,
+                    df.title,
+                    df.document_version,
+                    df.policy,
+                    df.value,
+                    df.condition,
+                    df.source_heading,
+                    (
+                        2.0 * COALESCE(ts_rank_cd(df.tsv, q.tsq_and), 0.0)
+                        + COALESCE(ts_rank_cd(df.tsv, q.tsq_or), 0.0)
                     ) AS rank_score
-                FROM sop_facts f
-                JOIN sop_documents d ON d.id = f.document_id
+                FROM doc_facts df
                 CROSS JOIN q
-                WHERE d.status = 'Published'
-                  AND d.is_active = 'Active'
-                  {role_filter}
-                  AND to_tsvector(
-                        'english',
-                        replace(f.policy, '_', ' ') || ' ' || f.value || ' ' ||
-                        COALESCE(f.condition, '') || ' ' || COALESCE(f.source_heading, '')
-                      ) @@ q.tsq
+                WHERE q.tsq_or IS NOT NULL
+                  AND df.tsv @@ q.tsq_or
                 ORDER BY rank_score DESC
                 LIMIT %s
                 """,

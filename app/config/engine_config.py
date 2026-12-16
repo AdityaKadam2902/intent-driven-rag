@@ -30,6 +30,12 @@ class EngineConfig(BaseSettings):
     enable_verification: bool = True
     max_verification_retries: int = 1
     verification_min_support_ratio: float = 0.7
+    enable_confident_verify_skip: bool = True
+    verify_skip_min_confidence_score: float = 0.85
+
+    # --- Token Optimization & Fast Paths ---
+    enable_deterministic_intent_fastpath: bool = True
+    enable_deterministic_query_entities: bool = True
 
     # --- Ingestion ---
     ingestion_call_pacing_seconds: float = 4.5
@@ -55,7 +61,7 @@ class EngineConfig(BaseSettings):
     redis_port: int = 6379
     redis_db: int = 0
     cache_ttl_seconds: int = 86400  # 24 hours
-    cache_semantic_similarity_threshold: float = 0.88
+    cache_semantic_similarity_threshold: float = 0.86
     enable_pre_intent_cache: bool = True
 
     # --- Multi-Turn & Gemini LLM ---

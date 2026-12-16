@@ -4,6 +4,7 @@ Bounded self-correction retry node - regenerates the answer once when
 """
 import logging
 
+from app.config.engine_config import get_engine_config
 from app.graph.nodes.generation.synthesize import (
     _compute_confidence,
     build_synthesis_prompt,
@@ -30,7 +31,10 @@ def correct_answer(state: GraphState) -> dict:
     )
 
     try:
-        response = generate_content_safe(model=DEFAULT_MODEL, contents=prompt)
+        response = generate_content_safe(
+            model=get_engine_config().llm_model or DEFAULT_MODEL,
+            contents=prompt,
+        )
         return {
             "answer": response.text,
             "confidence": _compute_confidence(chunks),

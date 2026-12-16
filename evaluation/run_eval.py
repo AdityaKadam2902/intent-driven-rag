@@ -251,7 +251,9 @@ def run(
     intent_pred: list[str] = []
     calibration_records: list[dict] = []
     first_call = True
-    for case in cases:
+    for case_idx, case in enumerate(cases, start=1):
+        if not keep_cache and case.get("category") == "cache_and_entity_traps":
+            _flush_cache()
         previous = None
         turn_history: list[dict] = []
         steps_out = []
@@ -288,6 +290,10 @@ def run(
             turn_history.append({"role": "user", "content": step["question"]})
             turn_history.append({"role": "assistant", "content": result.get("answer") or ""})
             previous = result
+        print(
+            f"[{case_idx}/{len(cases)}] {case['id']} -> {'PASS' if case_passed else 'FAIL'}",
+            flush=True,
+        )
         outcomes.append((case, case_passed, steps_out))
 
     print(f"\n{'=' * 70}\nGOLDEN DATASET RESULTS\n{'=' * 70}")

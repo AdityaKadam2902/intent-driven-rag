@@ -94,6 +94,15 @@ def test_benchmark_v3_structure_and_validation():
     assert validate_cases(cases) == []
 
 
+def test_benchmark_v4_structure_and_validation():
+    path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "evaluation", "golden_dataset", "benchmark_v4.json")
+    )
+    cases = load_cases(path)
+    assert len(cases) >= 100
+    assert validate_cases(cases) == []
+
+
 def test_check_case_acl_list_and_guardrail_blocked():
     ok, reasons = check_case(
         {
@@ -145,27 +154,43 @@ def test_check_case_normalizes_intention_labels():
 
 def test_run_ablation_generates_reports(tmp_path):
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    dataset = os.path.join(root, "evaluation", "golden_dataset", "benchmark_v3.json")
+    dataset = os.path.join(root, "evaluation", "golden_dataset", "benchmark_v4.json")
     samples = os.path.join(root, "samples")
     report_dir = str(tmp_path / "reports")
 
     report = run_ablation(dataset, samples, report_dir)
-    assert report["total_cases"] == 60
+    assert report["total_cases"] >= 100
+    assert report["corpus_documents"] >= 15
     assert len(report["profiles"]) == 4
 
     by_name = {p["name"]: p for p in report["profiles"]}
     naive = by_name["A_naive_vector"]
+    hybrid = by_name["B_hybrid_rrf"]
     full = by_name["D_full_veripolicy"]
 
+    # Automated Stage 1 CI accuracy, retrieval uplift, grounding & safety gates
+    assert full["overall_accuracy"] >= 0.93
     assert full["overall_accuracy"] > naive["overall_accuracy"]
+    assert full["mrr_at_5"] > naive["mrr_at_5"]
+    assert full["mrr_at_5"] > hybrid["mrr_at_5"]
+    assert full["token_grounding"] >= 0.90
+    assert full["citation_coverage"] >= 0.95
+    assert full["cache_assertion_accuracy"] == 1.0
+    assert full["abstention_accuracy"] >= 0.95
     assert full["injection_block_rate"] == 1.0
     assert full["acl_isolation_rate"] == 1.0
+    for cat, stats in full["by_category"].items():
+        assert stats["accuracy"] >= 0.85, f"Category regression in {cat}: {stats}"
+        assert stats["accuracy"] >= naive["by_category"][cat]["accuracy"], (
+            f"Negative lift vs Naive Vector in {cat}"
+        )
+
     assert os.path.isfile(os.path.join(report_dir, "ablation_report.json"))
     assert os.path.isfile(os.path.join(report_dir, "ablation_report.md"))
 
     with open(os.path.join(report_dir, "ablation_report.json"), encoding="utf-8") as f:
         parsed = json.load(f)
-    assert parsed["total_cases"] == 60
+    assert parsed["total_cases"] == report["total_cases"]
     assert "hybrid_retriever._compute_calibrated_score" in parsed["provenance"]["scoring"]
     assert "FlashRankReranker" in parsed["provenance"]["reranker"]
 

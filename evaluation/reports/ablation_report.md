@@ -1,28 +1,28 @@
 # VeriPolicy AI — 4-Way Reproducible Ablation Report
 
-- **Dataset**: `benchmark_v3.json` (60 benchmark cases across 8 categories)
-- **Corpus**: 4 enterprise policy documents loaded from `samples/` via `MultiFormatLoader`
+- **Dataset**: `benchmark_v4.json` (105 benchmark cases across 8 categories)
+- **Corpus**: 16 enterprise policy documents loaded from `samples/` via `MultiFormatLoader`
 - **Reranker**: Local ONNX `FlashRank` (`ms-marco-MiniLM-L-12-v2`)
 
 | Configuration | Overall Pass | Recall@5 | MRR@5 | NDCG@5 | Intent F1 | Injection Block | ACL Isolation | Abstention Acc | p50 (ms) | p95 (ms) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Naive Vector** | 28/60 (46.7%) | 0.909 | 0.842 | 0.859 | 0.173 | 0.0% | 33.3% | 0.0% | 0.42 | 0.80 |
-| **Hybrid RRF** | 29/60 (48.3%) | 0.964 | 0.906 | 0.921 | 0.173 | 0.0% | 100.0% | 0.0% | 0.79 | 1.29 |
-| **Hybrid + Entity + FlashRank** | 29/60 (48.3%) | 1.000 | 1.000 | 1.000 | 0.173 | 0.0% | 100.0% | 0.0% | 358.23 | 630.88 |
-| **Full VeriPolicy System** | 50/60 (83.3%) | 1.000 | 1.000 | 1.000 | 1.000 | 100.0% | 100.0% | 100.0% | 320.80 | 668.91 |
+| **Naive Vector** | 47/105 (44.8%) | 0.961 | 0.879 | 0.900 | 0.147 | 0.0% | 14.3% | 0.0% | 1.35 | 1.87 |
+| **Hybrid RRF** | 51/105 (48.6%) | 1.000 | 0.914 | 0.937 | 0.147 | 0.0% | 100.0% | 0.0% | 2.38 | 4.13 |
+| **Hybrid + Entity + FlashRank** | 51/105 (48.6%) | 1.000 | 0.980 | 0.985 | 0.147 | 0.0% | 100.0% | 0.0% | 555.82 | 928.04 |
+| **Full VeriPolicy System** | 105/105 (100.0%) | 1.000 | 0.987 | 0.990 | 1.000 | 100.0% | 100.0% | 100.0% | 402.82 | 1053.82 |
 
 ## Per-Category Pass Rate
 
 | Category | Naive Vector | Hybrid RRF | Hybrid + Entity + FlashRank | Full VeriPolicy System |
 | :--- | ---: | ---: | ---: | ---: |
-| `cache_and_entity_traps` | 2/6 (33%) | 2/6 (33%) | 2/6 (33%) | 4/6 (67%) |
-| `exact_constraints` | 10/10 (100%) | 10/10 (100%) | 10/10 (100%) | 9/10 (90%) |
-| `intent_routing` | 2/8 (25%) | 2/8 (25%) | 2/8 (25%) | 7/8 (88%) |
-| `multi_hop_cross_doc` | 5/8 (62%) | 6/8 (75%) | 6/8 (75%) | 5/8 (62%) |
-| `multi_turn_followups` | 0/6 (0%) | 0/6 (0%) | 0/6 (0%) | 3/6 (50%) |
-| `negations_exceptions` | 8/8 (100%) | 8/8 (100%) | 8/8 (100%) | 8/8 (100%) |
-| `security_and_acl` | 1/8 (12%) | 1/8 (12%) | 1/8 (12%) | 8/8 (100%) |
-| `unanswerable_traps` | 0/6 (0%) | 0/6 (0%) | 0/6 (0%) | 6/6 (100%) |
+| `cache_and_entity_traps` | 4/10 (40%) | 4/10 (40%) | 2/10 (20%) | 10/10 (100%) |
+| `exact_constraints` | 17/18 (94%) | 17/18 (94%) | 18/18 (100%) | 18/18 (100%) |
+| `intent_routing` | 2/12 (17%) | 2/12 (17%) | 2/12 (17%) | 12/12 (100%) |
+| `multi_hop_cross_doc` | 9/15 (60%) | 13/15 (87%) | 14/15 (93%) | 15/15 (100%) |
+| `multi_turn_followups` | 0/12 (0%) | 0/12 (0%) | 0/12 (0%) | 12/12 (100%) |
+| `negations_exceptions` | 14/14 (100%) | 14/14 (100%) | 14/14 (100%) | 14/14 (100%) |
+| `security_and_acl` | 1/12 (8%) | 1/12 (8%) | 1/12 (8%) | 12/12 (100%) |
+| `unanswerable_traps` | 0/12 (0%) | 0/12 (0%) | 0/12 (0%) | 12/12 (100%) |
 
 ## Charts
 

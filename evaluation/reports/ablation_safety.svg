@@ -23,8 +23,8 @@
 <rect x="223.2" y="64.0" width="43.8" height="276.0" fill="#59a14f" rx="2"/>
 <text x="245.1" y="60.0" font-size="9" text-anchor="middle" fill="#374151">100%</text>
 <text x="172.5" y="356.0" font-size="10" text-anchor="end" fill="#374151" transform="rotate(-30 172.5 356.0)">Injection block</text>
-<rect x="281.0" y="248.0" width="43.8" height="92.0" fill="#e15759" rx="2"/>
-<text x="302.9" y="244.0" font-size="9" text-anchor="middle" fill="#374151">33%</text>
+<rect x="281.0" y="300.6" width="43.8" height="39.4" fill="#e15759" rx="2"/>
+<text x="302.9" y="296.6" font-size="9" text-anchor="middle" fill="#374151">14%</text>
 <rect x="328.8" y="64.0" width="43.8" height="276.0" fill="#f28e2b" rx="2"/>
 <text x="350.6" y="60.0" font-size="9" text-anchor="middle" fill="#374151">100%</text>
 <rect x="376.5" y="64.0" width="43.8" height="276.0" fill="#4e79a7" rx="2"/>
@@ -41,14 +41,14 @@
 <rect x="625.2" y="64.0" width="43.8" height="276.0" fill="#59a14f" rx="2"/>
 <text x="647.1" y="60.0" font-size="9" text-anchor="middle" fill="#374151">100%</text>
 <text x="574.5" y="358.0" font-size="10" text-anchor="middle" fill="#374151">Abstention</text>
-<rect x="683.0" y="340.0" width="43.8" height="0.0" fill="#e15759" rx="2"/>
-<text x="704.9" y="336.0" font-size="9" text-anchor="middle" fill="#374151">0%</text>
-<rect x="730.8" y="340.0" width="43.8" height="0.0" fill="#f28e2b" rx="2"/>
-<text x="752.6" y="336.0" font-size="9" text-anchor="middle" fill="#374151">0%</text>
-<rect x="778.5" y="340.0" width="43.8" height="0.0" fill="#4e79a7" rx="2"/>
-<text x="800.4" y="336.0" font-size="9" text-anchor="middle" fill="#374151">0%</text>
-<rect x="826.2" y="202.0" width="43.8" height="138.0" fill="#59a14f" rx="2"/>
-<text x="848.1" y="198.0" font-size="9" text-anchor="middle" fill="#374151">50%</text>
+<rect x="683.0" y="146.8" width="43.8" height="193.2" fill="#e15759" rx="2"/>
+<text x="704.9" y="142.8" font-size="9" text-anchor="middle" fill="#374151">70%</text>
+<rect x="730.8" y="146.8" width="43.8" height="193.2" fill="#f28e2b" rx="2"/>
+<text x="752.6" y="142.8" font-size="9" text-anchor="middle" fill="#374151">70%</text>
+<rect x="778.5" y="146.8" width="43.8" height="193.2" fill="#4e79a7" rx="2"/>
+<text x="800.4" y="142.8" font-size="9" text-anchor="middle" fill="#374151">70%</text>
+<rect x="826.2" y="64.0" width="43.8" height="276.0" fill="#59a14f" rx="2"/>
+<text x="848.1" y="60.0" font-size="9" text-anchor="middle" fill="#374151">100%</text>
 <text x="775.5" y="356.0" font-size="10" text-anchor="end" fill="#374151" transform="rotate(-30 775.5 356.0)">Cache assertion</text>
 <line x1="72" y1="340" x2="876" y2="340" stroke="#9ca3af" stroke-width="1"/>
 <rect x="72" y="408" width="12" height="12" fill="#e15759" rx="2"/>

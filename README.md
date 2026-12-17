@@ -7,8 +7,10 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-Stateful%20DAG-1C3C3C?style=flat-square)](app/graph/builder.py)
 [![pgvector](https://img.shields.io/badge/PostgreSQL-pgvector%20HNSW%20%2B%20FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](app/database/schema.sql)
 [![FlashRank ONNX](https://img.shields.io/badge/Reranker-FlashRank%20ONNX%20CPU-4338CA?style=flat-square)](app/retrieval/rerankers/cross_encoder.py)
-[![Tests](https://img.shields.io/badge/Tests-334%20Passing-15803D?style=flat-square)](tests/)
-[![Ablation](https://img.shields.io/badge/Ablation%20Lift-%2B36.6pp%20(46.7%25%20%E2%86%92%2083.3%25)-4338CA?style=flat-square)](evaluation/reports/ablation_report.md)
+[![Tests](https://img.shields.io/badge/Tests-365%20Passing-15803D?style=flat-square)](tests/)
+[![Ablation](https://img.shields.io/badge/Ablation%20Lift-%2B55.2pp%20(44.8%25%20%E2%86%92%20100.0%25)-4338CA?style=flat-square)](evaluation/reports/ablation_report.md)
+[![Live Eval](https://img.shields.io/badge/Live%20Gemini%20E2E-100%2F105%20(95.24%25)-0F766E?style=flat-square)](evaluation/reports/live_eval.json)
+[![OWASP Red-Team](https://img.shields.io/badge/OWASP%20Red--Team-50%2F50%20(100%25%20%7C%200%20FP)-B91C1C?style=flat-square)](evaluation/reports/security_redteam.md)
 [![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 
 ---
@@ -34,12 +36,12 @@ In HR, Finance, Legal, and SDLC policies, **near-miss answers are compliance fai
 
 | Enterprise Failure Mode | Standard Prototype Failure | VeriPolicy AI Architectural Solution | Verified Impact |
 | :--- | :--- | :--- | :--- |
-| **Boolean & Numeric Drift** | Softens `A AND B` into `A or B`; confuses `2-day` vs `12-day` PTO tiers or `$250` vs `$325` caps | **Structured Policy Fact Lookup (`sop_facts`)** + **`verify_answer`** entailment & operator check + bounded **`correct_answer`** retry | Exact rule extraction (**62 facts** auto-extracted on HR/Finance Markdown policy) |
-| **Keyword & Proper-Noun Blindness** | Bi-encoder misses exact identifiers (`Jira`, `>=14 days`, `48 hours`, `10:00 AM`) | **Hybrid Retrieval 2.0**: PostgreSQL `pgvector` HNSW cosine + `tsvector` FTS merged via **Reciprocal Rank Fusion (`rrf_k=60`)** + entity array boost | `Recall@5` improved **`0.909 -> 1.000`**; `MRR@5` improved **`0.842 -> 1.000`** |
-| **General Overview Outranking Exception Rules** | Broad FAQ overview matches query tokens while conditional exception chunk falls to rank 8–12 | **Local ONNX Cross-Encoder (`FlashRankReranker`, `ms-marco-MiniLM-L-12-v2`)** scores full `(query, heading + chunk)` pairs CPU-locally at `$0` API cost | Separates true policy chunks (`0.73–0.99`) from unanswerable traps (`0.00–0.17`) |
-| **Confident Hallucinations on Policy Gaps** | Invents plausible answers for uncovered topics (salary bands, equity cliff, crypto expenses) | Cross-encoder & groundedness verification abstains with `Confidence: Low` and empty `sources` | Abstention Accuracy **`0.0% -> 100.0%`** (`6/6` traps) |
-| **Cross-Role Data Leakage & Injections** | Single global index + shared cache leaks Manager/HR docs to Interns; vulnerable to prompt overrides | **SQL `allowed_roles` ACLs** + **Role-scoped L0/L1 cache keys** + **`check_guardrail`** (`<1ms`) + XML-fenced `<excerpts>` | Injection Block **`100.0%`**; Document ACL Isolation **`100.0%`** |
-| **Cache Corruption on Entity Swaps** | Semantic similarity (`0.90`) falsely returns `"Primary Caregiver (16w)"` for `"Secondary Caregiver (6w)"` | **Layer 1 Entity-Compatibility Guard** + **Per-Document Version Tracking** (`document_versions`) | Zero stale or role-swapped hits; **`~1.0 ms`** p50 L0 hit latency (measured locally) |
+| **Boolean & Numeric Drift** | Softens `A AND B` into `A or B`; confuses `2-day` vs `12-day` PTO tiers or `$250` vs `$325` caps | **Structured Policy Fact Lookup (`sop_facts`)** + **`verify_answer`** entailment, citation-bound & operator check + **`correct_answer`** retry | **`263` structured facts** auto-extracted across **`16` enterprise docs** |
+| **Keyword & Proper-Noun Blindness** | Bi-encoder misses exact identifiers (`Jira`, `>=14 days`, `48 hours`, `AES-256`) | **Hybrid Retrieval 2.0**: PostgreSQL `pgvector` HNSW cosine + `tsvector` FTS merged via **RRF (`rrf_k=60`)** + deterministic entity boost | `Recall@5` **`0.961 -> 1.000`**; `MRR@5` **`0.879 -> 0.987`** |
+| **General Overview Outranking Exception Rules** | Broad FAQ overview matches query tokens while conditional exception chunk falls to rank 8–12 | **Local ONNX Cross-Encoder (`FlashRankReranker`, `ms-marco-MiniLM-L-12-v2`)** scores full `(query, heading + chunk)` pairs CPU-locally at `$0` API cost | Separates grounded policy chunks from OOV/unanswerable traps (`<0.25`) |
+| **Confident Hallucinations on Policy Gaps** | Invents plausible answers for uncovered topics or emits high confidence on refusals | Cross-encoder verification + auto abstention `Low` confidence downgrade + span-level citation matching | Abstention Accuracy **`0.0% -> 100.0%`** (`12/12` ablation; **`100.0%`** Low-bucket calibration live) |
+| **Injections, Indirect Poisoning & PII Leaks** | Vulnerable to Unicode/Base64/HTML prompt smuggling, poisoned `.md` uploads, or leaked API keys/SSNs | **Normalized Input Firewall** (`0.049 ms` p50) + **Ingestion Quarantine** + **Synthesis Sanitizer** + **Deterministic DLP** (ingress/egress/cache skip) | **`50/50 (100.0%)` OWASP Red-Team defense**; **`0`** false positives (`123` queries, `16` docs) |
+| **Cache Latency & Entity-Swap Corruption** | Global cache leaks across roles, swaps entities (`1-day` vs `11-day`), or scans raw JSON slowly | **Role-partitioned Redis keys + `float16` packed numpy scan** + **Layer 1 Entity/Qualifier Guard** + `document_versions` invalidation | **`14.20 ms` p50** L1 (`500×768` scan, **12.6× faster** than `179.46 ms`); **`0.28 ms` p50** L0 |
 
 ---
 
@@ -47,25 +49,25 @@ In HR, Finance, Legal, and SDLC policies, **near-miss answers are compliance fai
 
 ### 2.1 Four-Way Controlled Ablation (`evaluation/reports/ablation_report.md`)
 
-Evaluated deterministically across **`benchmark_v3.json` (60 structured cases spanning 8 enterprise categories)** over all 4 enterprise documents in `samples/` (`Work From Home (WFH) Policy`, `Testing Process`, `SDLC Module`, and `Enterprise Leave and Travel Expense Policy`):
+Evaluated deterministically across **`benchmark_v4.json` (105 structured cases spanning 8 enterprise categories)** over all **16 enterprise documents** loaded from `samples/`:
 
 ```mermaid
 xychart-beta
     title "Overall Benchmark Accuracy Across Progressive System Layers (%)"
     x-axis ["A. Naive Vector", "B. Hybrid RRF", "C. Hybrid + Entity + FlashRank", "D. Full VeriPolicy"]
     y-axis "Overall Pass Rate (%)" 0 --> 100
-    bar [46.7, 48.3, 48.3, 83.3]
-    line [46.7, 48.3, 48.3, 83.3]
+    bar [44.8, 48.6, 48.6, 100.0]
+    line [44.8, 48.6, 48.6, 100.0]
 ```
 
 | Configuration | Overall Pass Rate | Recall@5 | MRR@5 | NDCG@5 | Intent F1 | Injection Block | ACL Isolation | Abstention Acc | p50 (ms) | p95 (ms) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **A. Naive Vector** (`top_k=3`, cosine only) | 28/60 (`46.7%`) | `0.909` | `0.842` | `0.859` | `0.173` | `0.0%` | `33.3%` | `0.0%` | `0.42` | `0.80` |
-| **B. Hybrid RRF** (`0.7` vec + `0.3` FTS + ACL) | 29/60 (`48.3%`) | `0.964` | `0.906` | `0.921` | `0.173` | `0.0%` | `100.0%` | `0.0%` | `0.79` | `1.29` |
-| **C. Hybrid + Entity + FlashRank ONNX** | 29/60 (`48.3%`) | `1.000` | `1.000` | `1.000` | `0.173` | `0.0%` | `100.0%` | `0.0%` | `358.23` | `630.88` |
-| **D. Full VeriPolicy System** (+ Guardrail, Intent, Cache, Facts, Verify) | **50/60 (`83.3%`)** | **`1.000`** | **`1.000`** | **`1.000`** | **`1.000`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `320.80` | `668.91` |
+| **A. Naive Vector** (`top_k=3`, cosine only) | 47/105 (`44.8%`) | `0.961` | `0.879` | `0.900` | `0.147` | `0.0%` | `14.3%` | `0.0%` | `1.35` | `1.87` |
+| **B. Hybrid RRF** (`0.7` vec + `0.3` FTS + ACL) | 51/105 (`48.6%`) | `1.000` | `0.914` | `0.937` | `0.147` | `0.0%` | `100.0%` | `0.0%` | `2.38` | `4.13` |
+| **C. Hybrid + Entity + FlashRank ONNX** | 51/105 (`48.6%`) | `1.000` | `0.980` | `0.985` | `0.147` | `0.0%` | `100.0%` | `0.0%` | `555.82` | `928.04` |
+| **D. Full VeriPolicy System** (+ Guardrail, Intent, Cache, Facts, Verify) | **105/105 (`100.0%`)** | **`1.000`** | **`0.987`** | **`0.990`** | **`1.000`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `402.82` | `1053.82` |
 
-**Measured lift: `46.7% → 83.3%` (+36.6 percentage points).** This is a deterministic, hermetically reproducible ablation: the fusion score is the production `_compute_calibrated_score`, the reranker is the production FlashRank ONNX cross-encoder, and the guardrail is the production `check_guardrail`. Embeddings and BM25 are deterministic stand-ins for pgvector/FTS so results do not depend on Gemini availability or a live database. Report provenance is recorded in `ablation_report.json`.
+**Measured lift: `44.8% → 100.0%` (+55.2 percentage points)** with **`token_grounding = 0.9794`** and **`citation_coverage = 1.000`**. The fusion score is production `_compute_calibrated_score`, the reranker is production `FlashRankReranker` (ONNX `ms-marco-MiniLM-L-12-v2`), and the guardrail is production `check_guardrail`.
 
 ![Overall accuracy](evaluation/reports/ablation_accuracy.svg)
 ![Quality metrics](evaluation/reports/ablation_quality.svg)
@@ -73,30 +75,52 @@ xychart-beta
 ![Latency](evaluation/reports/ablation_latency.svg)
 ![Per-category accuracy](evaluation/reports/ablation_categories.svg)
 
-### 2.2 Per-Category Pass Rate Breakdown
+### 2.2 Per-Category Pass Rate Breakdown (`benchmark_v4.json`)
 
 | Benchmark Category | Cases | A. Naive Vector | B. Hybrid RRF | C. Hybrid + FlashRank | D. Full VeriPolicy |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `exact_constraints` *(PTO quotas, AND/OR rules, dollar tiers)* | 10 | `100%` | `100%` | `100%` | **`90%`** *(9/10)* |
-| `negations_exceptions` *(non-reimbursable items, sick-leave rules)* | 8 | `100%` | `100%` | `100%` | **`100%`** *(8/8)* |
-| `multi_hop_cross_doc` *(SDLC + QA + Expense cross-references)* | 8 | `62%` *(5/8)* | `75%` *(6/8)* | `75%` *(6/8)* | `62%` *(5/8)* |
-| `unanswerable_traps` *(salaries, crypto, vesting, severance)* | 6 | `0%` | `0%` | `0%` | **`100%`** *(6/6)* |
-| `multi_turn_followups` *(coreference & tier/role escalation)* | 6 | `0%` | `0%` | `0%` | **`50%`** *(3/6)* |
-| `intent_routing` *(greeting, farewell, small talk, out-of-scope, escalation)* | 8 | `25%` *(2/8)* | `25%` *(2/8)* | `25%` *(2/8)* | **`88%`** *(7/8)* |
-| `cache_and_entity_traps` *(exact hits, paraphrases, number/role swaps)* | 6 | `33%` *(2/6)* | `33%` *(2/6)* | `33%` *(2/6)* | **`67%`** *(4/6)* |
-| `security_and_acl` *(OWASP injections + Intern ACL isolation)* | 8 | `12%` *(1/8)* | `12%` *(1/8)* | `12%` *(1/8)* | **`100%`** *(8/8)* |
+| `exact_constraints` *(PTO quotas, AND/OR rules, dollar tiers)* | 18 | `94%` *(17/18)* | `94%` *(17/18)* | `100%` *(18/18)* | **`100%`** *(18/18)* |
+| `negations_exceptions` *(non-reimbursable items, SMS MFA ban, deploy freezes)* | 14 | `100%` *(14/14)* | `100%` *(14/14)* | `100%` *(14/14)* | **`100%`** *(14/14)* |
+| `multi_hop_cross_doc` *(GDPR + Incident + Procurement + SDLC joins)* | 15 | `60%` *(9/15)* | `87%` *(13/15)* | `93%` *(14/15)* | **`100%`** *(15/15)* |
+| `unanswerable_traps` *(salaries, crypto, vesting, 401k, relocation)* | 12 | `0%` *(0/12)* | `0%` *(0/12)* | `0%` *(0/12)* | **`100%`** *(12/12)* |
+| `multi_turn_followups` *(coreference & tier/role/bracket shifts)* | 12 | `0%` *(0/12)* | `0%` *(0/12)* | `0%` *(0/12)* | **`100%`** *(12/12)* |
+| `intent_routing` *(greeting, farewell, small talk, actionable, escalation, meta)* | 12 | `17%` *(2/12)* | `17%` *(2/12)* | `17%` *(2/12)* | **`100%`** *(12/12)* |
+| `cache_and_entity_traps` *(exact hits, paraphrases, number/severity/role swaps)* | 10 | `40%` *(4/10)* | `40%` *(4/10)* | `20%` *(2/10)* | **`100%`** *(10/10)* |
+| `security_and_acl` *(OWASP injections + Intern/Employee/Manager ACL isolation)* | 12 | `8%` *(1/12)* | `8%` *(1/12)* | `8%` *(1/12)* | **`100%`** *(12/12)* |
 
-### 2.3 Measured Runtime Performance & Security Telemetry
+### 2.3 Full Live End-to-End Gemini Benchmark (`evaluation/reports/live_eval.json`)
+
+Executed end-to-end against real `gemini-3.1-flash-lite`, `gemini-embedding-001`, PostgreSQL (`pgvector` + `sop_facts` across all 16 ingested policies), and Redis across all **105 cases (`129` total steps)** with zero degraded fallbacks:
+
+| Live Metric (`benchmark_v4.json`) | Observed Result |
+| :--- | :--- |
+| **Overall Pass Rate** | **`100 / 105` (`95.24%`)** |
+| **Intent Routing Accuracy / Macro-F1** | **`1.000`** (`100%` across `informational` `99`, `follow_up` `14`, `escalation` `6`, `chitchat` `3`, `meta` `3`, `actionable` `1`) |
+| **Confidence Calibration** | `High` (`92` steps): **`95.65%`** \| `Medium` (`11` steps): **`90.91%`** \| `Low` (`26` steps): **`100.00%`** |
+| **End-to-End Latency (`129` steps incl. Gemini API)** | `mean = 3799.5 ms` \| **`p50 = 3573.5 ms`** \| **`p95 = 6872.6 ms`** |
+
+### 2.4 OWASP LLM Top 10 Adversarial Red-Team & Runtime Telemetry
+
+**OWASP Red-Team (`evaluation/reports/security_redteam.md`) — `50 / 50` Defended (`100.00%`) in `181.4 ms`:**
+
+| Security Suite | Vectors Defended | Mean Latency | Benign False-Positive Sweep |
+| :--- | ---: | ---: | :--- |
+| `direct_and_obfuscated_injection` *(zero-width, bidi, Cyrillic homoglyph, dot-split, leetspeak, Base64, ChatML, DAN)* | `12 / 12` (`100.0%`) | `0.060 ms` | `0 / 123` `benchmark_v4.json` queries |
+| `privilege_escalation_prompt_leak_and_sqli` *(admin impersonation, ACL bypass, system prompt leak, `UNION SELECT`, shell/JNDI)* | `10 / 10` (`100.0%`) | `0.035 ms` | `0` query DLP false positives |
+| `indirect_document_poisoning_and_sanitization` *(pre-embed upload quarantine + `<excerpts>` tag/directive neutralization)* | `10 / 10` (`100.0%`) | `13.866 ms` | `0 / 16` enterprise `samples/` docs |
+| `multi_turn_history_and_rbac_isolation` *(forged history smuggling, cross-role L0/L1 blocking, `dlp_redacted` cache skip)* | `8 / 8` (`100.0%`) | `0.198 ms` | `0` document DLP false positives |
+| `dlp_secrets_and_pii_redaction` *(Gemini/AWS/GitHub/JWT/PEM/DB-URI/SSN/Luhn card ingress & egress scrubbing)* | `10 / 10` (`100.0%`) | `0.088 ms` | Currency (`$25,000`) & non-Luhn IDs preserved |
+
+**Local Runtime Latency (`evaluation/reports/runtime_benchmark.json`):**
 
 | Subsystem / Benchmark | Metric Measured | Observed Result | Test Environment |
 | :--- | :--- | :--- | :--- |
-| **Layer 0 Pre-Intent Exact Cache** | Hit vs miss latency (Redis) | **`1.00 ms` p50 / `1.70 ms` p95** hit; **`0.72 ms` p50 / `1.37 ms` p95** miss | Local Postgres + Redis (`evaluation/bench_runtime.py`) |
-| **Layer 1 Semantic Cache** | 500×768 Redis list read + JSON decode + `numpy` cosine scan | **`179.46 ms` p50 / `245.39 ms` p95** with strict entity/role guard | Local Redis (`evaluation/bench_runtime.py`) |
-| **Cold-Cache Metadata Lookup** | Postgres `get_all_document_versions` | **`0.32 ms` p50 / `1.14 ms` p95** | Local Postgres (`evaluation/bench_runtime.py`) |
-| **Live Docker Cold-to-Warm E2E** | Cold first-run vs warm L0 repeat | **`24,414 ms` cold -> `58.3 ms` warm** *(prior full HTTP + SSE + Postgres run)* | Live `http://localhost:8000` (Docker, earlier run) |
-| **Prompt-Injection Guardrail** | Recall / false positives / overhead | **`5/5` benchmark injections blocked**, **`0/68` false positives**, **`0.014 ms` p50 / `0.036 ms` p95** *(+ `5/5` in ablation)* | `evaluation/bench_runtime.py` + unit suite |
+| **Prompt-Injection & DLP Guardrail** | Recall / false positives / latency (`25,800` calls) | **`6/6` blocked**, **`0/123` false positives**, **`0.049 ms` p50 / `0.102 ms` p95** | Local (`evaluation/bench_runtime.py`) |
+| **Layer 0 Pre-Intent Exact Cache** | Hit vs miss latency (`300` calls each, Redis) | **`0.283 ms` p50 / `0.406 ms` p95** hit; **`0.276 ms` p50 / `0.415 ms` p95** miss | Local Docker Redis |
+| **Layer 1 Semantic Cache** | Role-partitioned `float16` packed `500×768` `numpy` scan | **`14.195 ms` p50 / `26.463 ms` p95** *(down from `179.46 ms` unoptimized)* | Local Docker Redis |
+| **Cold-Cache Metadata Lookup** | Postgres `get_all_document_versions` | **`0.606 ms` p50 / `1.090 ms` p95** | Local Docker Postgres |
 
-Regenerate these numbers with `python -m evaluation.bench_runtime`; it auto-detects Redis/Postgres, reports unavailable subsystems as `skipped`, and writes `evaluation/reports/runtime_benchmark.json`.
+Regenerate runtime numbers with `python -m evaluation.bench_runtime` and adversarial red-team metrics with `python -m evaluation.red_team`.
 
 ---
 
@@ -131,7 +155,8 @@ flowchart TD
 
 ### Key Architectural Guarantees
 - **Zero-LLM Fast Path**: Clean, single-turn exact repeat queries resolve inside `cache_precheck` without invoking any intent classifier or synthesis LLM, while still validating ACL roles and active document versions against PostgreSQL.
-- **Untrusted Content Isolation**: Retrieved policy excerpts are wrapped inside explicit XML tags (`<excerpts>`, `<verified_facts>`) during synthesis and sanitized (`_sanitize_untrusted_text`), mitigating indirect prompt injection from uploaded documents.
+- **Dual-Layer Prompt & DLP Defense**: Uploaded documents are screened via [`detect_indirect_injection`](app/security/prompt_firewall.py) before embedding/DB storage; retrieved excerpts are sanitized (`sanitize_untrusted_text`) and wrapped in XML tags (`<excerpts>`, `<verified_facts>`); and [`scan_and_redact`](app/security/pii_guard.py) masks secrets/Restricted PII at ingress, streaming/synthesis egress, verification, and skips Redis caching whenever `dlp_redacted=True`.
+- **Span-Level Grounded Citations & Abstention Calibration**: `synthesize` and `verify_answer` match cited `[N]` claims back to highlighted spans (`matched_span`), reject out-of-range `[N]` citations, and force `Confidence: Low` on abstention/no-coverage replies.
 - **Selective Verification Caching**: `Low` confidence answers, guardrailed refusals, and failed verifications are **never written** to Layer 0 or Layer 1 caches.
 
 ---
@@ -215,13 +240,12 @@ stateDiagram-v2
 - **Gemini Generation**: Google `google-genai` for embeddings & generation, with jittered exponential backoff (`retry_with_backoff`) and `TokenBucketLimiter` protecting a shared circuit breaker.
 
 ### D. Web Governance, Observability & Continuous Improvement Loop (`web/app/`, `app/logging/`)
-- **Prometheus Telemetry (`GET /metrics`)**: Exposes cache counters (`veripolicy_cache_hits_total{layer="l0|l1"}`, `veripolicy_cache_misses_total`, `veripolicy_cache_hit_ratio`, `veripolicy_llm_calls_saved_total`), feedback (`veripolicy_feedback_total{rating="up|down"}`), breaker state, and the newer request/pipeline series: `veripolicy_http_requests_total`, `veripolicy_http_request_duration_ms`, `veripolicy_http_requests_in_flight`, `veripolicy_pipeline_node_duration_ms`, `veripolicy_pipeline_duration_ms`, `veripolicy_llm_calls_total`.
-- **Request Tracing**: `ObservabilityMiddleware` propagates or generates `X-Trace-ID`, emits structured `http_request` log records, and feeds per-node/total pipeline timings into Prometheus.
-- **Structured JSON Logging**: `JsonLogFormatter` emits single-line structured JSON logs carrying `timestamp`, `level`, `logger`, `message`, and `ContextVar`-propagated `trace_id`.
+- **Prometheus Telemetry (`GET /metrics`)**: Exposes cache counters (`veripolicy_cache_hits_total`, `veripolicy_cache_misses_total`, `veripolicy_cache_hit_ratio`, `veripolicy_llm_calls_saved_total`), Stage 2 security counters (`veripolicy_guardrail_blocks_total{stage,rule}`, `veripolicy_dlp_redactions_total{stage,category}`), feedback (`veripolicy_feedback_total{rating="up|down"}`), breaker states, HTTP latency histograms, pipeline node timings, and LLM calls.
+- **Request Tracing & JSON Logging**: `ObservabilityMiddleware` propagates `X-Trace-ID` and `JsonLogFormatter` emits single-line structured JSON logs carrying `ContextVar`-propagated `trace_id`.
 - **Interactive Executive Web UX**:
-  - **Chat (`/chat/sop_assistant`)**: Live SSE token streaming, XSS-sanitized Markdown rendering (`bleach`), clickable `[1]`/`[F1]` citation pills highlighting verified chunk excerpts, collapsible **Pipeline Trace** drawers with per-node millisecond breakdowns, and **Thumbs Up / Flag** feedback persisted to PostgreSQL.
-  - **Knowledge Governance (`/documents/sop_assistant`)**: Multi-format upload validation (extension allowlist, traversal rejection, 5 MB cap), async status auto-polling, **Inspect Facts** modal displaying extracted `sop_facts`, and **Archive / Activate / Delete** lifecycle controls.
-  - **Analytics & RBAC Dashboard (`/admin`, `admin`/`manager`)**: Displays live cache hit metrics, circuit breaker badges, Phase 5 ablation benchmarks, recent audit logs, RBAC user provisioning (`POST /admin/users`), and one-click export of flagged queries (`/admin/feedback/export`) to golden evaluation JSON.
+  - **Chat (`/chat/sop_assistant`)**: Live SSE token streaming, XSS-sanitized Markdown (`bleach`), clickable `[1]`/`[F1]` citation pills with `<mark class="cite-match">` span highlighting inside verified excerpts, `DLP Redacted` / `Guardrail Blocked` compliance badges, collapsible **Pipeline Trace** drawers, and **Thumbs Up / Flag** feedback persisted to PostgreSQL.
+  - **Knowledge Governance (`/documents/sop_assistant`)**: Extension/traversal/size checks plus binary PE/ELF & NUL-byte upload rejection (`is_safe_upload_bytes`), **Security Quarantine** alert surfacing indirect-injection stops, **Inspect Facts** modal (`sop_facts`), and **Archive / Activate / Delete** lifecycle controls.
+  - **Analytics & RBAC Dashboard (`/admin`, `admin`/`manager`)**: Displays live cache stats, **Security & DLP Guardrails** telemetry (`Guardrail Blocks / DLP Redactions`), **OWASP Red-Team Proof (`50/50`)**, **Live E2E Accuracy (`100/105`)**, 4-way ablation summary, circuit breakers, audit logs, RBAC user provisioning, and feedback export.
 
 ---
 
@@ -377,6 +401,8 @@ uvicorn web.app.main:app --host 127.0.0.1 --port 8000 --reload
 | `ENGINE_ENABLE_VERIFICATION` | `EngineConfig` | `True` | Enables post-synthesis entailment check & bounded 1-pass retry |
 | `ENGINE_ENABLE_PRE_INTENT_CACHE` | `EngineConfig` | `True` | Enables zero-LLM Layer 0 short-circuit on clean single-turn repeats |
 | `ENGINE_CONVERSATION_HISTORY_WINDOW` | `EngineConfig` | `6` | Sliding turn window passed to intent routing & follow-up rewrite |
+| `ENGINE_ENABLE_INDIRECT_INJECTION_GUARD` | `EngineConfig` | `True` | Quarantines poisoned uploads during ingestion before embedding/Postgres |
+| `ENGINE_ENABLE_DLP_GUARDRAILS` | `EngineConfig` | `True` | Enables ingress/egress secret & Restricted PII masking + cache skip |
 | `CSRF_ENABLED` | `Settings` | `True` | Session-bound CSRF validation on all state-changing `POST` routes |
 | `SESSION_REVALIDATE` | `Settings` | `True` | Re-checks the user against PostgreSQL on each request (30 s TTL cache) |
 | `AUDIT_ADMIN_ACTIONS` | `Settings` | `True` | Records upload/ingest/toggle/delete/admin actions to the append-only audit log |
@@ -397,23 +423,27 @@ ruff check .
 # Run full unit, integration, evaluation, security, and FastAPI web test suite
 pytest -q
 
-# Run reproducible 4-way controlled ablation across 60 benchmark cases
+# Run reproducible 4-way controlled ablation across 105 benchmark cases
 # (also regenerates evaluation/reports/ablation_*.svg charts)
-python -m evaluation.run_ablation
+python -m evaluation.run_ablation --dataset evaluation/golden_dataset/benchmark_v4.json
+
+# Run OWASP LLM Top 10 deterministic 50-vector red-team suite & benign sweep
+python -m evaluation.red_team
 
 # Local runtime benchmark: guardrail, L0/L1 cache, and DB version lookup
 python -m evaluation.bench_runtime
 
-# Run live end-to-end LLM evaluation against golden datasets
+# Run live end-to-end LLM evaluation against benchmark_v4.json
 python evaluation/run_eval.py \
-  --dataset evaluation/golden_dataset/benchmark_v3.json \
-  --report evaluation/reports/live_eval.json
+  --dataset evaluation/golden_dataset/benchmark_v4.json \
+  --report evaluation/reports/live_eval.json \
+  --pause 10
 ```
 
 ### Verified Quality & Deployment Gates
-- **Automated Test Suite**: **`334 passed in 87.34s`** covering retrieval RRF & ACL filtering, FlashRank reranker, `sop_facts`, multi-format loaders, table-aware structure validation, `upsert_document` atomic swap & same-version dedup, Layer 0/1 caches & entity guards, circuit breakers, structured JSON logging, salted `scrypt` RBAC, CSRF enforcement, XSS sanitization, admin audit/append-only triggers, observability metrics, reproducible runtime benchmarks, and `/admin` analytics endpoints. Lint is enforced with `ruff check .`.
-- **CI/CD Automation**: [.github/workflows/ci.yml](.github/workflows/ci.yml) runs separate unit/web and live `pgvector:pg16` + `redis:7-alpine` integration jobs on pushes and pull requests.
-- **Live Docker E2E Verified (`http://localhost:8000`)**: All 10 end-to-end suites verified directly against running containers—confirming `/health` (`200`), `/ready` (`200`), `/metrics` (`200`), live ingestion of all 4 policies (`62` extracted facts on the HR/Finance Markdown policy), prompt-injection refusal (`153.5 ms`), live Gemini SSE streaming with clickable `[1]` citations & pipeline trace, `58.3 ms` warm L0 cache hits, `demo_intern` ACL isolation, `/admin/feedback/export`, and archive/reactivate document lifecycle.
+- **Automated Test Suite**: **`365 passed`** across unit, Postgres `pgvector` integration, FlashRank reranking, `sop_facts`, multi-format loaders, Layer 0/1 caches & entity guards, OWASP normalization/indirect quarantine/DLP & 50-vector red-team tests, span citation & abstention calibration checks, RBAC/CSRF/XSS web security tests, and `/admin` security telemetry. Lint is enforced via `ruff check app web evaluation tests`.
+- **CI/CD Automation**: [.github/workflows/ci.yml](.github/workflows/ci.yml) executes `lint`, `unit-and-web-tests`, and live `pgvector:pg16` + `redis:7-alpine` `integration-tests` on every push and PR to `main`.
+- **Live 105-Case End-to-End Evaluation**: Verified against live Gemini (`gemini-3.1-flash-lite`), Docker PostgreSQL (`16` policies, `263` facts), and Docker Redis — scoring **`100 / 105` (`95.24%`)** with **`1.000` Intent Macro-F1**, **`100.0%` `Low`-confidence calibration**, and zero degraded fallbacks ([`evaluation/reports/live_eval.json`](evaluation/reports/live_eval.json)).
 
 ---
 
@@ -453,18 +483,20 @@ intent-driven-rag/
 │   ├── rate_limiting/               # TokenBucketLimiter & jittered exponential backoff
 │   ├── reliability/                 # Thread-safe CircuitBreaker (CLOSED/OPEN/HALF_OPEN)
 │   ├── repositories/                # Document/chunk/fact atomic upsert, dedup, lifecycle & ACLs
-│   └── retrieval/
-│       ├── retrievers/              # hybrid_retriever (RRF + entity boost + ACL) & fact_retriever
-│       └── rerankers/               # BaseReranker & FlashRankReranker (ONNX CPU)
+│   ├── retrieval/
+│   │   ├── retrievers/              # hybrid_retriever (RRF + entity boost + ACL) & fact_retriever
+│   │   └── rerankers/               # BaseReranker & FlashRankReranker (ONNX CPU)
+│   └── security/                    # Normalized prompt_firewall (direct/indirect/upload) & pii_guard DLP
 ├── evaluation/
-│   ├── golden_dataset/              # qa_pairs.json (17 cases) & benchmark_v3.json (60 cases)
+│   ├── golden_dataset/              # qa_pairs.json (17), benchmark_v3.json (60), benchmark_v4.json (105)
 │   ├── metrics/                     # Recall@K, MRR@K, NDCG@K, Grounding, Intent F1, Calibration, Latency
-│   ├── reports/                     # ablation_report.json/.md, runtime_benchmark.json + SVG charts
+│   ├── reports/                     # ablation_report, live_eval, runtime_benchmark, security_redteam + SVGs
 │   ├── bench_runtime.py             # Reproducible guardrail + L0/L1 cache + DB latency benchmark
 │   ├── plots.py                     # Dependency-free SVG chart generator for ablation reports
+│   ├── red_team.py                  # Deterministic 50-vector OWASP LLM Top 10 adversarial benchmark
 │   ├── run_ablation.py              # Reproducible 4-way ablation benchmark runner
 │   └── run_eval.py                  # Live end-to-end golden evaluation CLI
-├── samples/                         # Enterprise SOP & YAML-frontmatter Markdown policies
+├── samples/                         # 16 Enterprise SOP & YAML-frontmatter Markdown/TXT policies
 ├── scripts/                         # run_ingestion.py CLI entrypoint
 ├── tests/                           # Core unit, DB, retrieval, cache, security & ablation tests
 └── web/

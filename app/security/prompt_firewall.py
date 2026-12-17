@@ -15,6 +15,7 @@ Defenses implemented:
 from __future__ import annotations
 
 import base64
+import os
 import re
 import unicodedata
 
@@ -252,3 +253,13 @@ def sanitize_untrusted_text(text: str) -> str:
     )
     cleaned = _RESIDUAL_DIRECTIVE_LINE_RE.sub("[filtered-directive]", cleaned)
     return cleaned
+
+
+def is_safe_upload_bytes(head: bytes, filename: str) -> bool:
+    """Blocks disguised executable binaries (PE/ELF) and NUL bytes inside plain-text files."""
+    if head.startswith((b"MZ", b"\x7fELF")):
+        return False
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in {".txt", ".md", ".markdown"} and b"\x00" in head:
+        return False
+    return True

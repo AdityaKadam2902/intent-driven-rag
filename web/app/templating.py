@@ -1,3 +1,4 @@
+import os
 import re
 
 import bleach
@@ -26,8 +27,15 @@ def render_markdown(text: str) -> Markup:
     return Markup(linked)
 
 
+def _resolve_brand_name() -> str:
+    try:
+        return get_settings().APP_BRAND_NAME
+    except Exception:
+        return os.getenv("APP_BRAND_NAME", "VeriPolicy AI")
+
+
 templates = Jinja2Templates(directory="web/app/templates")
 templates.env.filters["render_markdown"] = render_markdown
-templates.env.globals["brand_name"] = get_settings().APP_BRAND_NAME
+templates.env.globals["brand_name"] = _resolve_brand_name()
 templates.env.globals["csrf_token"] = get_csrf_token
 templates.env.globals["current_role"] = current_role

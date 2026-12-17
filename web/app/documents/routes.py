@@ -12,6 +12,7 @@ from app.repositories.document_repository import (
     is_document_visible,
     set_document_status,
 )
+from app.security.prompt_firewall import is_safe_upload_bytes as _is_safe_upload_bytes
 from web.app.assistants.registry import get_assistant
 from web.app.auth.audit import record_admin_action
 from web.app.auth.csrf import verify_csrf
@@ -95,16 +96,6 @@ def documents_page(
             "error": None,
         },
     )
-
-
-def _is_safe_upload_bytes(head: bytes, filename: str) -> bool:
-    """Blocks disguised executable binaries (PE/ELF) and NUL bytes inside plain-text files."""
-    if head.startswith((b"MZ", b"\x7fELF")):
-        return False
-    ext = os.path.splitext(filename)[1].lower()
-    if ext in {".txt", ".md", ".markdown"} and b"\x00" in head:
-        return False
-    return True
 
 
 @router.post("/{assistant_id}/upload", dependencies=[Depends(verify_csrf)])

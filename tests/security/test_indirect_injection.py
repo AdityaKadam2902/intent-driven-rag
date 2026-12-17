@@ -6,7 +6,7 @@ from app.graph.nodes.generation.synthesize import build_synthesis_prompt
 from app.ingestion.loaders.factory import MultiFormatLoader
 from app.ingestion.pipeline import ingest_directory
 from app.retrieval.retrievers.hybrid_retriever import RetrievedChunk
-from web.app.documents.routes import _is_safe_upload_bytes
+from app.security.prompt_firewall import is_safe_upload_bytes as _is_safe_upload_bytes
 
 
 def test_poisoned_markdown_is_quarantined_before_embedding_or_db():

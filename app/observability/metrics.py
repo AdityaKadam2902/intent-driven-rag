@@ -218,5 +218,34 @@ def metrics_snapshot() -> dict:
     return _registry.snapshot()
 
 
+def security_summary() -> dict:
+    """Aggregates Stage 2 guardrail blocks and DLP redactions for /admin telemetry."""
+    snap = _registry.snapshot()
+    guardrail_by_rule: dict[str, int] = {}
+    dlp_by_category: dict[str, int] = {}
+    guardrail_total = 0
+    dlp_total = 0
+
+    for item in snap.get("counters", []):
+        name = item["name"]
+        val = int(item["value"])
+        labels = item.get("labels", {})
+        if name == "veripolicy_guardrail_blocks_total":
+            guardrail_total += val
+            rule = labels.get("rule", "unknown")
+            guardrail_by_rule[rule] = guardrail_by_rule.get(rule, 0) + val
+        elif name == "veripolicy_dlp_redactions_total":
+            dlp_total += val
+            cat = labels.get("category", "unknown")
+            dlp_by_category[cat] = dlp_by_category.get(cat, 0) + val
+
+    return {
+        "guardrail_blocks_total": guardrail_total,
+        "dlp_redactions_total": dlp_total,
+        "guardrail_by_rule": guardrail_by_rule,
+        "dlp_by_category": dlp_by_category,
+    }
+
+
 def reset_metrics() -> None:
     _registry.reset()

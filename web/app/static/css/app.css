@@ -119,6 +119,14 @@ main.container { max-width: 1120px; margin: 1.5rem auto; padding: 0 1.25rem; }
 }
 .cite-pill:hover { background: #c7d2fe; }
 
+.cite-match {
+  background: #fef08a;
+  color: #713f12;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
 .source-item {
   padding: 0.5rem 0.65rem;
   border-radius: 6px;

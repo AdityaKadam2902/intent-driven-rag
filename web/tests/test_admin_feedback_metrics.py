@@ -90,3 +90,37 @@ def test_render_markdown_creates_safe_citation_pills():
     assert 'data-cite="1"' in html
     assert "<strong>20 days</strong>" in html
     assert "<script" not in html
+
+
+def test_admin_renders_security_telemetry_and_redteam_summary(logged_in_client):
+    from app.observability.metrics import record_dlp_redaction, record_guardrail_block
+
+    record_guardrail_block("input_query", "instruction_override")
+    record_dlp_redaction("ingress", "gemini_api_key")
+
+    with (
+        patch("web.app.admin.routes.get_recent_audit_logs", return_value=[]),
+        patch("web.app.admin.routes.feedback_summary", return_value={"up": 1, "down": 0, "total": 1}),
+        patch("web.app.admin.routes.list_feedback", return_value=[]),
+    ):
+        resp = logged_in_client.get("/admin")
+
+    assert resp.status_code == 200
+    assert "Security &amp; DLP Guardrails" in resp.text
+    assert "1 / 1" in resp.text
+    assert "OWASP LLM Top 10 Adversarial Red-Team Proof" in resp.text
+    assert "Live End-to-End Accuracy" in resp.text
+
+
+def test_highlight_span_safely_escapes_and_marks_matched_span():
+    from web.app.templating import highlight_span
+
+    html = str(
+        highlight_span(
+            "PTO is 20 days. <b>Annual carryover cap is 5 days.</b>",
+            "<b>Annual carryover cap is 5 days.</b>",
+        )
+    )
+    assert '<mark class="cite-match">' in html
+    assert "<b>" not in html
+    assert "&lt;b&gt;" in html

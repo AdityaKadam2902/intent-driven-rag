@@ -11,6 +11,7 @@ from app.cache.metrics import get_cache_metrics
 from app.cache.redis_client import get_redis_breaker_state
 from app.database.postgres import get_db_breaker_state
 from app.llm.gemini import get_breaker_state as get_gemini_breaker_state
+from app.observability.metrics import security_summary
 from web.app.auth.audit import get_recent_audit_logs, record_admin_action
 from web.app.auth.csrf import verify_csrf
 from web.app.auth.session import current_role
@@ -25,24 +26,17 @@ from web.app.templating import templates
 
 router = APIRouter(prefix="/admin")
 
-_ABLATION_REPORT_PATH = os.path.abspath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "..",
-        "evaluation",
-        "reports",
-        "ablation_report.json",
-    )
+_REPORTS_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "..", "evaluation", "reports")
 )
 
 
-def _load_ablation_report() -> dict | None:
-    if not os.path.isfile(_ABLATION_REPORT_PATH):
+def _load_report_json(filename: str) -> dict | None:
+    path = os.path.join(_REPORTS_DIR, filename)
+    if not os.path.isfile(path):
         return None
     try:
-        with open(_ABLATION_REPORT_PATH, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return None
@@ -70,7 +64,10 @@ def admin_dashboard(
 
     fb_summary = feedback_summary()
     recent_feedback = list_feedback(limit=25)
-    ablation = _load_ablation_report()
+    security_stats = security_summary()
+    ablation = _load_report_json("ablation_report.json")
+    redteam = _load_report_json("security_redteam.json")
+    live_eval = _load_report_json("live_eval.json")
 
     return templates.TemplateResponse(
         request,
@@ -78,11 +75,14 @@ def admin_dashboard(
         {
             "cache_stats": cache_stats,
             "breakers": breakers,
+            "security_stats": security_stats,
             "audit_logs": audit_logs,
             "users": users,
             "fb_summary": fb_summary,
             "recent_feedback": recent_feedback,
             "ablation": ablation,
+            "redteam": redteam,
+            "live_eval": live_eval,
         },
     )
 

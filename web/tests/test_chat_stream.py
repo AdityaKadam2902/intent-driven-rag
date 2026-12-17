@@ -151,3 +151,29 @@ def test_chat_page_has_the_live_chat_hooks_and_keeps_the_plain_form(logged_in_cl
     assert 'action="/chat/sop_assistant"' in html          # no-JavaScript fallback still posts here
     assert "No messages yet" in html and 'id="chat-input"' in html and 'id="chat-send"' in html
     assert "Thinking..." in html                           # the in-flight state the JS shows
+
+
+def test_chat_page_includes_dlp_badge_and_span_highlight_hooks(logged_in_client):
+    turns = [
+        {
+            "role": "assistant",
+            "content": "Masked token [REDACTED_API_KEY] [1].",
+            "confidence": "High",
+            "intention": "informational",
+            "sources": [
+                {
+                    "document_title": "Security Policy",
+                    "heading_path": "Keys",
+                    "version": "1.0",
+                    "excerpt": "Store keys in vault. Never expose API keys verbatim.",
+                    "matched_span": "Never expose API keys verbatim.",
+                }
+            ],
+        }
+    ]
+    with patch(f"{R}.get_display_turns", return_value=turns):
+        html = logged_in_client.get("/chat/sop_assistant").text
+
+    assert "DLP Redacted" in html
+    assert 'class="cite-match"' in html
+    assert "Guardrail Blocked" in html

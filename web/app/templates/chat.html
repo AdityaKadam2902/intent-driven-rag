@@ -34,6 +34,9 @@
           {% if t.intention %}
             <span class="badge badge-accent">{{ t.intention }}</span>
           {% endif %}
+          {% if "[REDACTED_" in (t.content or "") %}
+            <span class="badge badge-warn">DLP Redacted</span>
+          {% endif %}
           {% if t.latency_ms is not none %}
             <span style="font-size:0.78rem; color:var(--muted);">{{ t.latency_ms }} ms</span>
           {% endif %}
@@ -50,7 +53,7 @@
                   <span class="badge badge-ok">Verified Source</span>
                 </div>
                 {% if s.excerpt %}
-                  <div style="margin-top:0.35rem; font-size:0.82rem; color:#475569;">{{ s.excerpt }}</div>
+                  <div style="margin-top:0.35rem; font-size:0.82rem; color:#475569;">{{ s.excerpt | highlight_span(s.matched_span) }}</div>
                 {% endif %}
               </div>
             {% endfor %}
@@ -289,6 +292,22 @@
       ch.textContent = "Cache Hit";
       slot.head.appendChild(ch);
     }
+    if (evt.dlp_redacted) {
+      var dlpB = document.createElement("span");
+      dlpB.className = "badge badge-warn";
+      dlpB.textContent = "DLP Redacted";
+      if (evt.dlp_categories && evt.dlp_categories.length) {
+        dlpB.title = "Redacted: " + evt.dlp_categories.join(", ");
+      }
+      slot.head.appendChild(dlpB);
+    }
+    if (evt.blocked_reason) {
+      var blk = document.createElement("span");
+      blk.className = "badge badge-danger";
+      blk.textContent = "Guardrail Blocked";
+      blk.title = evt.blocked_reason;
+      slot.head.appendChild(blk);
+    }
 
     if (evt.sources && evt.sources.length) {
       var srcHdr = document.createElement("strong");
@@ -332,7 +351,18 @@
           ex.style.marginTop = "0.35rem";
           ex.style.fontSize = "0.82rem";
           ex.style.color = "#475569";
-          ex.textContent = s.excerpt;
+          var span = s.matched_span ? String(s.matched_span).trim() : "";
+          var idx = span ? s.excerpt.indexOf(span) : -1;
+          if (idx !== -1) {
+            ex.appendChild(document.createTextNode(s.excerpt.slice(0, idx)));
+            var mk = document.createElement("mark");
+            mk.className = "cite-match";
+            mk.textContent = span;
+            ex.appendChild(mk);
+            ex.appendChild(document.createTextNode(s.excerpt.slice(idx + span.length)));
+          } else {
+            ex.textContent = s.excerpt;
+          }
           row.appendChild(ex);
         }
         slot.meta.appendChild(row);

@@ -256,3 +256,24 @@ def test_upload_rejects_disguised_executable_and_nul_markdown(logged_in_client, 
 
     page = logged_in_client.get("/documents/sop_assistant")
     assert "No files staged yet" in page.text
+
+
+def test_documents_page_displays_quarantine_and_rejected_upload_alerts(logged_in_client, fake_run_store, monkeypatch):
+    bad_upload = logged_in_client.post(
+        "/documents/sop_assistant/upload",
+        files={"files": ("payload.md", io.BytesIO(b"# Bad\x00bytes"), "text/markdown")},
+        follow_redirects=False,
+    )
+    assert bad_upload.status_code == 303
+    assert "rejected=payload.md" in bad_upload.headers["location"]
+
+    page = logged_in_client.get(bad_upload.headers["location"])
+    assert "Rejected unsafe or invalid upload(s): payload.md" in page.text
+
+    monkeypatch.setattr(
+        documents_routes,
+        "get_latest_run",
+        lambda _aid: {"status": "failed", "doc_count": 0, "error_message": "Evil Doc: quarantined due to suspected indirect prompt injection"},
+    )
+    q_page = logged_in_client.get("/documents/sop_assistant")
+    assert "Security Quarantine" in q_page.text

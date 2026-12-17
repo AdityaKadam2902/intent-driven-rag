@@ -46,7 +46,10 @@
     <p style="margin:0;">
       Status: <strong class="badge {% if latest_run.status == 'success' %}badge-ok{% elif latest_run.status == 'running' %}badge-warn{% else %}badge-danger{% endif %}">{{ latest_run.status }}</strong>
       {% if latest_run.doc_count is not none %}&mdash; {{ latest_run.doc_count }} documents processed{% endif %}
-      {% if latest_run.error_message %}<br><span class="error" style="display:inline-block; margin-top:0.4rem;">{{ latest_run.error_message }}</span>{% endif %}
+      {% if latest_run.error_message %}
+        {% if "quarantined" in latest_run.error_message|lower %}<span class="badge badge-danger">Security Quarantine</span>{% endif %}
+        <br><span class="error" style="display:inline-block; margin-top:0.4rem;">{{ latest_run.error_message }}</span>
+      {% endif %}
     </p>
   {% else %}
     <p style="color:var(--muted); margin:0;">No ingestion runs recorded yet.</p>

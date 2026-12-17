@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -73,6 +74,7 @@ def _run_ingestion(assistant_id: str, run_id: int) -> None:
 def documents_page(
     request: Request,
     assistant_id: str,
+    rejected: str | None = None,
     user_id: str = Depends(require_login),
 ):
     try:
@@ -84,6 +86,7 @@ def documents_page(
     latest_run = get_latest_run(assistant_id)
     documents = assistant.list_documents(user_role=user_role)
     staged_files = sorted(os.listdir(_staging_dir(assistant_id)))
+    error_msg = f"Rejected unsafe or invalid upload(s): {rejected}" if rejected else None
 
     return templates.TemplateResponse(
         request,
@@ -93,7 +96,7 @@ def documents_page(
             "documents": documents,
             "staged_files": staged_files,
             "latest_run": latest_run,
-            "error": None,
+            "error": error_msg,
         },
     )
 
@@ -114,13 +117,17 @@ def upload_documents(
     staging = _staging_dir(assistant_id)
     max_bytes = settings.MAX_UPLOAD_SIZE_BYTES
 
+    rejected: list[str] = []
     for f in files:
         safe_name = _sanitize_upload_filename(f.filename)
         if not safe_name:
+            if f.filename:
+                rejected.append(os.path.basename(f.filename))
             continue
 
         dest = os.path.abspath(os.path.join(staging, safe_name))
         if os.path.commonpath([staging, dest]) != staging:
+            rejected.append(safe_name)
             continue
 
         written = 0
@@ -145,8 +152,10 @@ def upload_documents(
                     too_large = True
                     break
                 out.write(chunk)
-        if (too_large or unsafe_binary) and os.path.exists(dest):
-            os.remove(dest)
+        if too_large or unsafe_binary:
+            rejected.append(safe_name)
+            if os.path.exists(dest):
+                os.remove(dest)
 
     staged = sorted(os.listdir(staging))
     record_admin_action(
@@ -157,7 +166,10 @@ def upload_documents(
         target=", ".join(staged[:10]) if staged else "none",
     )
 
-    return RedirectResponse(url=f"/documents/{assistant_id}", status_code=303)
+    redirect_url = f"/documents/{assistant_id}"
+    if rejected:
+        redirect_url += f"?rejected={quote(', '.join(rejected[:5]))}"
+    return RedirectResponse(url=redirect_url, status_code=303)
 
 
 @router.post("/{assistant_id}/ingest", dependencies=[Depends(verify_csrf)])

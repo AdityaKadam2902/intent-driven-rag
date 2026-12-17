@@ -29,6 +29,20 @@
     <div style="font-size:0.82rem; color:var(--muted);">{{ fb_summary.total }} total ratings logged</div>
   </div>
   <div class="kpi-card">
+    <div class="kpi-label">Security &amp; DLP Guardrails</div>
+    <div class="kpi-value">{{ security_stats.guardrail_blocks_total if security_stats else 0 }} / {{ security_stats.dlp_redactions_total if security_stats else 0 }}</div>
+    <div style="font-size:0.82rem; color:var(--muted);">
+      Blocks / DLP redactions{% if redteam %} &middot; Red-Team: <strong>{{ redteam.passed_vectors }}/{{ redteam.total_vectors }}</strong>{% endif %}
+    </div>
+  </div>
+  {% if live_eval %}
+  <div class="kpi-card">
+    <div class="kpi-label">Live End-to-End Accuracy</div>
+    <div class="kpi-value">{{ "%.1f"|format((live_eval.pass_rate or 0.0) * 100) }}%</div>
+    <div style="font-size:0.82rem; color:var(--muted);">{{ live_eval.passed }}/{{ live_eval.total }} live cases (p50 {{ live_eval.latency_ms.p50_ms }} ms)</div>
+  </div>
+  {% endif %}
+  <div class="kpi-card">
     <div class="kpi-label">Circuit Breakers</div>
     <div style="margin-top:0.4rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
       {% for name, b in breakers.items() %}
@@ -38,6 +52,18 @@
     </div>
   </div>
 </div>
+
+{% if redteam %}
+<div class="card">
+  <h2 style="margin-top:0;">OWASP LLM Top 10 Adversarial Red-Team Proof ({{ redteam.passed_vectors }}/{{ redteam.total_vectors }})</h2>
+  <p style="margin:0 0 0.6rem 0; color:var(--muted);">Defense Rate: <strong>{{ "%.1f"|format((redteam.defense_rate or 0.0) * 100) }}%</strong> &middot; Benign False Positives: <strong>{{ redteam.benign_regression.query_false_positives_injection + redteam.benign_regression.doc_false_positives_injection }}</strong> across {{ redteam.benign_regression.benchmark_queries_checked }} queries &amp; {{ redteam.benign_regression.sample_docs_checked }} docs.</p>
+  <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+    {% for suite_name, stats in redteam.suites.items() %}
+      <span class="badge {% if stats.failed == 0 %}badge-ok{% else %}badge-danger{% endif %}">{{ suite_name }}: {{ stats.passed }}/{{ stats.total }}</span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 
 {% if ablation %}
 <div class="card">

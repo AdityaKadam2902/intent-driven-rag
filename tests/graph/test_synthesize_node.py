@@ -117,3 +117,29 @@ def test_duplicate_sources_are_deduplicated(mock_generate):
     assert len(result["sources"]) == 2
     headings = {s["heading_path"] for s in result["sources"]}
     assert headings == {"General WFH Policy - FAQ", "Intern WFH Policy - FAQ"}
+
+
+@patch("app.graph.nodes.generation.synthesize.generate_content_safe")
+def test_abstention_answer_downgrades_confidence_to_low(mock_generate):
+    mock_generate.return_value = _fake_llm_response(
+        "The provided excerpts and verified facts do not contain information regarding PTO quotas."
+    )
+
+    chunks = [_fake_chunk(get_engine_config().high_confidence_threshold + 0.05)]
+    result = synthesize({"user_message": "What is full-time PTO quota?", "retrieved_chunks": chunks})
+
+    assert result["confidence"] == "Low"
+
+
+@patch("app.graph.nodes.generation.synthesize.generate_content_safe")
+def test_sources_include_sanitized_excerpt_version_and_matched_span(mock_generate):
+    mock_generate.return_value = _fake_llm_response(
+        "Requests need approval from the Team Lead and Vikas Sir [1]."
+    )
+    chunks = [_fake_chunk(0.8)]
+    result = synthesize({"user_message": "who approves WFH", "retrieved_chunks": chunks})
+
+    src = result["sources"][0]
+    assert src["version"] == "1.0"
+    assert "Team Lead and Vikas Sir" in src["excerpt"]
+    assert "Team Lead and Vikas Sir" in src["matched_span"]

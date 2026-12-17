@@ -47,7 +47,15 @@ from evaluation.metrics.generation_metrics import (
 )
 
 CONFIDENCE_RANK = {"Low": 0, "Medium": 1, "High": 2}
-DECLINE_PHRASES = ["don't have", "not covered", "no information", "not sure", "check with"]
+DECLINE_PHRASES = [
+    "don't have",
+    "not covered",
+    "no information",
+    "not sure",
+    "check with",
+    "do not contain",
+    "does not contain",
+]
 
 # Answers the pipeline produces when a circuit breaker is open. A check
 # failing on one of these says nothing about answer quality - it means

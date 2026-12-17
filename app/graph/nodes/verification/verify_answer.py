@@ -17,7 +17,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.config.engine_config import get_engine_config
-from app.graph.nodes.generation.synthesize import _format_excerpts, _format_facts
+from app.graph.nodes.generation.synthesize import _format_excerpts, _format_facts, is_abstention_answer
 from app.graph.state import GraphState
 from app.llm.gemini import DEFAULT_MODEL, generate_content_safe
 from app.reliability.circuit_breaker import CircuitOpenError
@@ -33,6 +33,7 @@ _DISJUNCTION_ANSWER_RE = re.compile(
     r"\b(?:either\b.*\bor\b|or\s+the\s+team\s+lead|anyone\s+can\s+approve)\b",
     re.IGNORECASE,
 )
+_CITE_INDEX_RE = re.compile(r"\[(F?)(\d+)\]")
 
 
 class VerificationJudgment(BaseModel):
@@ -83,6 +84,19 @@ def _check_deterministic_constraints(answer: str, chunks, facts) -> list[str]:
             "Source requires multiple conjunctive conditions/approvers (AND), "
             "but the draft softened them into an alternative (either/or)."
         )
+
+    max_chunks = len(chunks or [])
+    max_facts = len(facts or [])
+    out_of_range: list[str] = []
+    for prefix, num_str in _CITE_INDEX_RE.findall(answer or ""):
+        idx = int(num_str)
+        limit = max_facts if prefix else max_chunks
+        if limit > 0 and (idx < 1 or idx > limit):
+            out_of_range.append(f"[{prefix}{idx}]")
+    if out_of_range:
+        issues.append(
+            f"Answer cites nonexistent source indices {', '.join(sorted(set(out_of_range)))}."
+        )
     return issues
 
 
@@ -113,6 +127,15 @@ def verify_answer(state: GraphState) -> dict:
         or "trouble generating a written answer" in answer.lower()
     ):
         return {"verification_passed": True, **dlp_update}
+
+    if is_abstention_answer(answer):
+        return {
+            "verification_passed": True,
+            "supported_claim_ratio": 1.0,
+            "confidence": "Low",
+            "verification_feedback": "",
+            **dlp_update,
+        }
 
     deterministic_issues = _check_deterministic_constraints(answer, chunks, facts)
     top_signal = 0.0

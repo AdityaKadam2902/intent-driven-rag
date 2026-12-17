@@ -4,6 +4,7 @@ and extracted structured facts, with inline citations [1], [2] and
 explicit untrusted-data XML fencing.
 """
 import logging
+import re
 
 from app.config.engine_config import get_engine_config
 from app.graph.state import GraphState
@@ -100,6 +101,26 @@ def _compute_confidence(chunks) -> str:
     return "Low"
 
 
+_ABSTENTION_PATTERNS = (
+    "don't have",
+    "do not have information",
+    "do not contain",
+    "does not contain",
+    "not covered in",
+    "no information",
+    "not mentioned in",
+    "cannot answer based on",
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SPAN_TOKEN_RE = re.compile(r"[a-z0-9]{3,}|\$?\d+(?:[.,]\d+)?")
+
+
+def is_abstention_answer(text: str) -> bool:
+    """Returns True when the answer explicitly states the SOP excerpts do not cover the query."""
+    low = (text or "").lower()
+    return any(phrase in low for phrase in _ABSTENTION_PATTERNS)
+
+
 def _dedupe_sources(chunks) -> list[dict]:
     seen = set()
     sources = []
@@ -108,12 +129,72 @@ def _dedupe_sources(chunks) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
+        excerpt = _sanitize_untrusted_text(getattr(c, "content", "") or "")[:320].strip()
         sources.append({
             "document_title": c.document_title,
             "document_version": c.document_version,
+            "version": c.document_version,
             "heading_path": c.heading_path,
+            "excerpt": excerpt,
         })
     return sources
+
+
+def _attach_source_spans(answer: str, sources: list[dict]) -> list[dict]:
+    """Matches each cited source [idx] to its highest-overlap span inside excerpt."""
+    if not answer or not sources:
+        return sources
+
+    enriched: list[dict] = []
+    answer_clauses = [s.strip() for s in _SENTENCE_SPLIT_RE.split(answer) if s.strip()]
+    for idx, src in enumerate(sources, start=1):
+        excerpt = (src.get("excerpt") or "").strip()
+        if not excerpt:
+            enriched.append(src)
+            continue
+
+        marker = f"[{idx}]"
+        cited_clauses = [c for c in answer_clauses if marker in c]
+        query_blob = " ".join(cited_clauses) if cited_clauses else answer
+        q_tokens = set(_SPAN_TOKEN_RE.findall(query_blob.lower()))
+
+        best_span = ""
+        best_overlap = 0
+        for candidate in (s.strip() for s in _SENTENCE_SPLIT_RE.split(excerpt) if len(s.strip()) >= 12):
+            c_tokens = set(_SPAN_TOKEN_RE.findall(candidate.lower()))
+            overlap = len(q_tokens & c_tokens)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_span = candidate
+
+        if best_overlap >= 2 and best_span:
+            enriched.append({**src, "matched_span": best_span})
+        else:
+            enriched.append(src)
+    return enriched
+
+
+def _finalize_synthesis_output(
+    answer_text: str,
+    chunks,
+    sources: list[dict],
+    *,
+    dlp_stage: str,
+) -> dict:
+    confidence = "Low" if is_abstention_answer(answer_text) else _compute_confidence(chunks)
+    out: dict = {
+        "answer": answer_text,
+        "confidence": confidence,
+        "sources": _attach_source_spans(answer_text, sources),
+    }
+    if get_engine_config().enable_dlp_guardrails:
+        dlp = scan_and_redact(answer_text, stage=dlp_stage)
+        if dlp.modified:
+            out["answer"] = dlp.sanitized_text
+            out["sources"] = _attach_source_spans(dlp.sanitized_text, sources)
+            out["dlp_redacted"] = True
+            out["dlp_categories"] = dlp.redactions
+    return out
 
 
 def _degraded_answer(sources) -> dict:
@@ -169,14 +250,7 @@ def _synthesize_streaming(prompt, chunks, sources) -> dict:
     answer = "".join(parts)
     if not answer:
         return _degraded_answer(sources)
-    update: dict = {"answer": answer, "confidence": _compute_confidence(chunks), "sources": sources}
-    if get_engine_config().enable_dlp_guardrails:
-        dlp = scan_and_redact(answer, stage="egress_stream")
-        if dlp.modified:
-            update["answer"] = dlp.sanitized_text
-            update["dlp_redacted"] = True
-            update["dlp_categories"] = dlp.redactions
-    return update
+    return _finalize_synthesis_output(answer, chunks, sources, dlp_stage="egress_stream")
 
 
 def synthesize(state: GraphState) -> dict:
@@ -217,16 +291,4 @@ def synthesize(state: GraphState) -> dict:
     except CircuitOpenError:
         return _degraded_answer(sources)
 
-    answer_text = response.text
-    out: dict = {
-        "answer": answer_text,
-        "confidence": _compute_confidence(chunks),
-        "sources": sources,
-    }
-    if get_engine_config().enable_dlp_guardrails:
-        dlp = scan_and_redact(answer_text, stage="egress")
-        if dlp.modified:
-            out["answer"] = dlp.sanitized_text
-            out["dlp_redacted"] = True
-            out["dlp_categories"] = dlp.redactions
-    return out
+    return _finalize_synthesis_output(response.text, chunks, sources, dlp_stage="egress")

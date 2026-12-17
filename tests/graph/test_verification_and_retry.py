@@ -145,3 +145,26 @@ def test_compiled_graph_downgrades_to_low_when_retry_still_fails():
     retry_call.assert_called_once()
     assert result["verification_passed"] is False
     assert result["confidence"] == "Low"
+
+
+def test_deterministic_guard_catches_out_of_range_citations():
+    issues = _check_deterministic_constraints(
+        "PTO requires manager sign-off [3] and HR notice [F2].",
+        [_chunk()],
+        [],
+    )
+    assert any("[3]" in issue for issue in issues)
+
+
+def test_verify_answer_forces_low_confidence_on_abstention_answer():
+    with patch("app.graph.nodes.verification.verify_answer.generate_content_safe") as mock_llm:
+        res = verify_answer({
+            "user_message": "What is full-time PTO quota?",
+            "retrieved_chunks": [_chunk(score=0.9)],
+            "answer": "The provided excerpts and verified facts do not contain that rule.",
+            "confidence": "Medium",
+        })
+
+    mock_llm.assert_not_called()
+    assert res["verification_passed"] is True
+    assert res["confidence"] == "Low"

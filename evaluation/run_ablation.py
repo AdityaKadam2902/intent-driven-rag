@@ -766,11 +766,11 @@ def _synthesize_grounded(
 
     if profile.enable_verification:
         if profile.enable_rerank:
-            # Cross-encoder ONNX logit cleanly separates grounded SOP prose (>0.25 with
+            # Cross-encoder ONNX logit cleanly separates grounded SOP prose (>=0.32 with
             # domain content overlap >=0.36, preventing ACL keyword-only traps like "full-time"),
             # while structured table/fact/multi-hop grounding recovers pipe-tables & cross-doc joins.
             has_strong_signal = (
-                (best_rerank >= 0.25 and content_overlap >= 0.36)
+                (best_rerank >= 0.32 and content_overlap >= 0.36)
                 or table_fact_grounded
                 or direct_fact_grounded
                 or multi_hop_grounded

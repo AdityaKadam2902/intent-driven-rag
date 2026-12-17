@@ -11,6 +11,7 @@ redis==8.1.0
 pypdf==7.3.1
 python-docx==1.2.0
 flashrank==0.2.10
+tokenizers==0.23.3  # flashrank 0.2.10 relies on Tokenizer.enable_truncation (removed in tokenizers 1.0.0)
 
 # ---- Tests ----
 pytest==9.1.1

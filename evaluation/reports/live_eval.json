@@ -1,0 +1,67 @@
+{
+  "passed": 100,
+  "total": 105,
+  "pass_rate": 0.9524,
+  "intent_metrics": {
+    "macro_f1": 1.0,
+    "accuracy": 1.0,
+    "per_label": {
+      "actionable": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "chitchat": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 3
+      },
+      "escalation": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 6
+      },
+      "follow_up": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 14
+      },
+      "informational": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 99
+      },
+      "meta": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 3
+      }
+    }
+  },
+  "confidence_calibration": {
+    "High": {
+      "count": 92,
+      "accuracy": 0.9565
+    },
+    "Medium": {
+      "count": 11,
+      "accuracy": 0.9091
+    },
+    "Low": {
+      "count": 26,
+      "accuracy": 1.0
+    }
+  },
+  "latency_ms": {
+    "count": 129,
+    "mean_ms": 3799.5,
+    "p50_ms": 3573.5,
+    "p95_ms": 6872.6
+  }
+}
